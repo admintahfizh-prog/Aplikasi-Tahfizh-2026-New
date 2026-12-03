@@ -84,6 +84,7 @@ export interface Student {
   entryYear: string;
   currentUmmiJilid: string; // e.g. 'Jilid 4'
   currentUmmiPage: number;
+  currentUmmiSurahAyah?: string; // e.g. "Al-Baqarah : 1-25" (khusus tingkat Al-Qur'an)
   totalJuzHafal: number; // e.g. 2.5
   totalSurahHafal: number;
   totalAyahHafal: number;
@@ -145,6 +146,14 @@ export interface UmmiRecord {
   date: string;
   jilid: string; // 'Jilid 1' | 'Jilid 2' | 'Jilid 3' | 'Jilid 4' | 'Jilid 5' | 'Jilid 6' | 'Al-Qur\'an' | 'Gharib' | 'Tajwid' | 'Munaqosyah' | 'Tahfizh'
   page: number;
+  // Khusus tingkat Al-Qur'an: capaian menggunakan Surat & Ayat Tilawah, bukan halaman
+  surahNumber?: number;
+  surahName?: string;
+  startAyah?: number;
+  endSurahNumber?: number;
+  endSurahName?: string;
+  endAyah?: number;
+  tilawahRange?: string; // e.g. 'Al-Baqarah : 1-20'
   materialId?: string;
   materialName: string;
   score: number;
@@ -239,8 +248,10 @@ export interface TargetProgress {
   // Spesifikasi Metode UMMI
   targetUmmiJilid?: string; // e.g. 'Jilid 1', 'Jilid 2', 'Jilid 3', 'Al-Qur\'an', 'Munaqosyah'
   targetUmmiPage?: number; // e.g. 40
+  targetUmmiSuratAyat?: string; // e.g. 'Al-Baqarah : 1-141' (khusus Al-Qur'an)
   achievedUmmiJilid?: string;
   achievedUmmiPage?: number;
+  achievedUmmiSuratAyat?: string;
   ummiStatus?: TargetStatus;
   ummiPercentage?: number;
 

@@ -43,6 +43,12 @@ import { storageService } from '../services/storageService';
 import { VIOLATION_PRESETS } from './ViolationsView';
 import { AvatarBadge } from './AvatarBadge';
 import { isGrade8or9Student } from '../utils/gradeHelper';
+import {
+  isUmmiAlQuranLevel,
+  getStudentUmmiFullCapaian,
+  getStudentUmmiShortCapaian,
+  getUmmiRecordCapaianShort
+} from '../utils/ummiHelper';
 import { 
   TERM_DEFINITIONS, 
   getStudentStandardTermTarget, 
@@ -184,7 +190,7 @@ export const StudentDetailView: React.FC<StudentDetailViewProps> = ({
     const isGrade8or9 = isGrade8or9Student(student, classes);
     const ummiLine = isGrade8or9
       ? '- Program: Fokus Tahfizh Al-Qur\'an (Kelas 8/9 Tidak Mengikuti Ummi)'
-      : `- Pembelajaran Ummi: ${student.currentUmmiJilid} (Halaman ${student.currentUmmiPage})`;
+      : `- Pembelajaran Ummi: ${getStudentUmmiFullCapaian(student, studentUmmiRecords[0])}`;
 
     const msg = encodeURIComponent(
       `Assalamu'alaikum Warahmatullahi Wabarakatuh.\n\nYth. ${student.parentName},\nKami dari Tim Tahfizh ${settings.schoolName} menyampaikan perkembangan hafalan ananda ${student.name}:\n- Capaian Hafalan: ${student.totalJuzHafal} Juz dari Target ${student.targetJuz} Juz (${progressPercent}%)\n${ummiLine}\n- Rata-rata Nilai: ${student.avgScore}/100\n- Hafalan Terakhir: ${student.lastHafalan}\n\nJazaakumullah khairan atas kerjasamanya.`
@@ -380,8 +386,8 @@ export const StudentDetailView: React.FC<StudentDetailViewProps> = ({
                 Tidak Ikut Ummi
               </p>
             ) : (
-              <p className="text-xs font-bold text-slate-800 truncate mt-2">
-                {student.currentUmmiJilid} (Hal. {student.currentUmmiPage})
+              <p className="text-xs font-bold text-slate-800 truncate mt-2" title={getStudentUmmiFullCapaian(student, studentUmmiRecords[0])}>
+                {getStudentUmmiFullCapaian(student, studentUmmiRecords[0])}
               </p>
             )}
           </div>
@@ -472,10 +478,12 @@ export const StudentDetailView: React.FC<StudentDetailViewProps> = ({
                       </span>
                     </div>
                     <div className="text-xs font-black text-emerald-900 truncate">
-                      {ummiStd.targetJilid} (Hal {ummiStd.targetPage})
+                      {isUmmiAlQuranLevel(ummiStd.targetJilid)
+                        ? `${ummiStd.targetJilid} (${ummiStd.targetSuratAyat || 'Al-Baqarah : 1-141'})`
+                        : `${ummiStd.targetJilid} (Hal ${ummiStd.targetPage})`}
                     </div>
                     <div className="text-[10px] text-emerald-700 truncate">
-                      Posisi: {student.currentUmmiJilid} (Hal {student.currentUmmiPage})
+                      Posisi: {getStudentUmmiFullCapaian(student, studentUmmiRecords[0])}
                     </div>
                   </div>
                 ) : (
@@ -705,7 +713,7 @@ export const StudentDetailView: React.FC<StudentDetailViewProps> = ({
                   <tr className="bg-slate-50 border-y border-slate-200 text-slate-600 font-semibold">
                     <th className="py-2.5 px-3">Tanggal</th>
                     <th className="py-2.5 px-3">Jilid</th>
-                    <th className="py-2.5 px-3">Halaman</th>
+                    <th className="py-2.5 px-3">Capaian (Hal / Tilawah)</th>
                     <th className="py-2.5 px-3">Materi Pokok</th>
                     <th className="py-2.5 px-3">Status</th>
                     <th className="py-2.5 px-3">Nilai</th>
@@ -718,7 +726,9 @@ export const StudentDetailView: React.FC<StudentDetailViewProps> = ({
                     <tr key={u.id} className="hover:bg-slate-50 transition">
                       <td className="py-3 px-3 font-mono text-slate-500">{u.date}</td>
                       <td className="py-3 px-3 font-bold text-slate-800">{u.jilid}</td>
-                      <td className="py-3 px-3 font-semibold">Hal. {u.page}</td>
+                      <td className={`py-3 px-3 font-semibold ${isUmmiAlQuranLevel(u.jilid) ? 'text-emerald-800' : ''}`}>
+                        {isUmmiAlQuranLevel(u.jilid) ? getUmmiRecordCapaianShort(u) : `Hal. ${u.page}`}
+                      </td>
                       <td className="py-3 px-3 font-medium text-slate-800">{u.materialName}</td>
                       <td className="py-3 px-3">
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -741,7 +751,7 @@ export const StudentDetailView: React.FC<StudentDetailViewProps> = ({
                               setDeleteConfirmItem({
                                 type: 'ummi',
                                 id: u.id,
-                                label: `Evaluasi Ummi ${u.jilid} Hal. ${u.page} pada ${u.date}`
+                                label: `Evaluasi Ummi ${u.jilid} ${isUmmiAlQuranLevel(u.jilid) ? getUmmiRecordCapaianShort(u) : `Hal. ${u.page}`} pada ${u.date}`
                               })
                             }
                             className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition cursor-pointer"

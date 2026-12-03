@@ -31,6 +31,14 @@ import { LogoAlAzhar } from './LogoAlAzhar';
 import html2pdf from 'html2pdf.js';
 import { isGrade8or9Student, isClass7Bto7E, resolveRaportTargetHafalan } from '../utils/gradeHelper';
 import { getGradeFromScore, GRADE_CONVERSION_TABLE, GradeLetter } from '../utils/gradeConversion';
+import { SURAH_LIST } from '../data/quranData';
+import {
+  isUmmiAlQuranLevel,
+  parseUmmiCapaianText,
+  formatUmmiRaportCapaian,
+  getUmmiRecordCapaianShort,
+  getStudentUmmiSurahAyah
+} from '../utils/ummiHelper';
 
 interface StudentRaportCardProps {
   student: Student;
@@ -231,30 +239,12 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
       if (updB !== updA) return updB - updA;
       return String(b.id || '').localeCompare(String(a.id || ''));
     });
-  }, [ummiRecords, student.id, student.nis, student.name, student.currentUmmiJilid, student.currentUmmiPage]);
+  }, [ummiRecords, student.id, student.nis, student.name, student.currentUmmiJilid, student.currentUmmiPage, student.currentUmmiSurahAyah]);
 
   const latestUmmiRecord = studentUmmiRecords[0];
 
-  const parseUmmiCapaian = (desc: string, fallbackJilid?: string, fallbackPage?: number) => {
-    const trimmed = (desc || '').trim();
-    const pageMatch = trimmed.match(/(?:halaman|hal\.?)\s*(\d+)/i) || trimmed.match(/(\d+)\s*$/);
-    const page = pageMatch ? parseInt(pageMatch[1], 10) : (fallbackPage || 1);
-    const lower = trimmed.toLowerCase();
-    let jilid = fallbackJilid || 'Jilid 1';
-    if (lower.includes('pra-tk') || lower.includes('pra tk') || lower.includes('pratk')) jilid = 'Pra-TK';
-    else if (lower.includes('munaqosyah') || lower.includes('munaqasyah')) jilid = 'Munaqosyah';
-    else if (lower.includes('tahfizh') || lower.includes('tahfidz')) jilid = 'Tahfizh';
-    else if (lower.includes('turjuman')) jilid = 'Turjuman';
-    else if (lower.includes('gharib') || lower.includes('ghorib')) jilid = 'Gharib';
-    else if (lower.includes('tajwid')) jilid = 'Tajwid';
-    else if (lower.includes("al-qur'an") || lower.includes('al-quran') || lower.includes('alquran') || lower.includes('tilawah')) jilid = "Al-Qur'an";
-    else {
-      const jilidMatch = trimmed.match(/jilid\s*(\d+)/i);
-      if (jilidMatch) {
-        jilid = `Jilid ${jilidMatch[1]}`;
-      }
-    }
-    return { jilid, page: page > 0 ? page : 1 };
+  const parseUmmiCapaian = (desc: string, fallbackJilid?: string, fallbackPage?: number, fallbackSurahAyah?: string) => {
+    return parseUmmiCapaianText(desc, fallbackJilid, fallbackPage, fallbackSurahAyah);
   };
 
   // Derive initial values based on student record and latest Ummi input
@@ -263,8 +253,12 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
       return '- (Tidak Mengikuti Ummi)';
     }
     if (std.currentUmmiJilid && std.currentUmmiJilid !== '-') {
+      if (isUmmiAlQuranLevel(std.currentUmmiJilid)) {
+        const surahAyah = getStudentUmmiSurahAyah(std, rec);
+        return formatUmmiRaportCapaian("Al-Qur'an", undefined, surahAyah);
+      }
       if (std.raportUmmiCapaian && std.raportUmmiCapaian.trim() !== '') {
-        const parsedCapaian = parseUmmiCapaian(std.raportUmmiCapaian, std.currentUmmiJilid, std.currentUmmiPage);
+        const parsedCapaian = parseUmmiCapaian(std.raportUmmiCapaian, std.currentUmmiJilid, std.currentUmmiPage, std.currentUmmiSurahAyah);
         if (parsedCapaian.jilid.toLowerCase() === std.currentUmmiJilid.toLowerCase()) {
           return std.raportUmmiCapaian;
         }
@@ -274,8 +268,13 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
     if (std.raportUmmiCapaian && std.raportUmmiCapaian.trim() !== '') {
       return std.raportUmmiCapaian;
     }
-    if (rec && rec.jilid && rec.page) {
-      return `${rec.jilid} halaman ${rec.page}`;
+    if (rec && rec.jilid) {
+      if (isUmmiAlQuranLevel(rec.jilid)) {
+        return formatUmmiRaportCapaian(rec.jilid, rec.page, getUmmiRecordCapaianShort(rec));
+      }
+      if (rec.page) {
+        return `${rec.jilid} halaman ${rec.page}`;
+      }
     }
     return 'Jilid 1 halaman 1';
   };
@@ -390,13 +389,14 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
     setSakitCount(student.raportSakit !== undefined ? student.raportSakit : attCounts.sakit);
     setIzinCount(student.raportIzin !== undefined ? student.raportIzin : attCounts.izin);
     setAlphaCount(student.raportAlpha !== undefined ? student.raportAlpha : attCounts.alfa);
-  }, [student.id, student.name, student.classId, student.raportTargetHafalan, student.targetSuratAyat, student.currentUmmiJilid, student.currentUmmiPage, student.raportUmmiCapaian, student.raportUmmiNilai, studentClass?.id, studentClass?.name, periodTitle, latestUmmiRecord?.id, latestUmmiRecord?.jilid, latestUmmiRecord?.page, latestUmmiRecord?.score]);
+  }, [student.id, student.name, student.classId, student.raportTargetHafalan, student.targetSuratAyat, student.currentUmmiJilid, student.currentUmmiPage, student.currentUmmiSurahAyah, student.raportUmmiCapaian, student.raportUmmiNilai, studentClass?.id, studentClass?.name, periodTitle, latestUmmiRecord?.id, latestUmmiRecord?.jilid, latestUmmiRecord?.page, latestUmmiRecord?.tilawahRange, latestUmmiRecord?.surahName, latestUmmiRecord?.score]);
 
-  // Quick-save helper for immediate Ummi Jilid / Page / Nilai persistence
+  // Quick-save helper for immediate Ummi Jilid / Page / Tilawah / Nilai persistence
   const persistUmmiQuickChange = (newDesc: string, newNilai: string) => {
     const finalName = studentNameInput.trim() || student.name;
     const is89 = isGrade8or9Student(student, classes);
-    const parsedUmmi = parseUmmiCapaian(newDesc, student.currentUmmiJilid, student.currentUmmiPage);
+    const parsedUmmi = parseUmmiCapaian(newDesc, student.currentUmmiJilid, student.currentUmmiPage, student.currentUmmiSurahAyah);
+    const isAlQuran = isUmmiAlQuranLevel(parsedUmmi.jilid);
     const updatedStudent: Student = {
       ...student,
       name: finalName,
@@ -408,6 +408,7 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
       raportNotes: teacherNotes.trim(),
       currentUmmiJilid: is89 ? '-' : parsedUmmi.jilid,
       currentUmmiPage: is89 ? 0 : parsedUmmi.page,
+      currentUmmiSurahAyah: is89 ? '' : (isAlQuran ? parsedUmmi.surahAyah : student.currentUmmiSurahAyah),
       raportUmmiCapaian: newDesc.trim(),
       raportUmmiNilai: newNilai.trim(),
       raportAlpha: alphaCount,
@@ -416,7 +417,10 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
     };
     storageService.saveStudent(updatedStudent);
     onUpdateStudent?.(updatedStudent);
-    setSaveSuccessMessage(`Tersimpan otomatis: ${updatedStudent.currentUmmiJilid} halaman ${updatedStudent.currentUmmiPage} (Grade ${updatedStudent.raportUmmiNilai})`);
+    const descSummary = isAlQuran
+      ? `${updatedStudent.currentUmmiJilid} — ${updatedStudent.currentUmmiSurahAyah}`
+      : `${updatedStudent.currentUmmiJilid} halaman ${updatedStudent.currentUmmiPage}`;
+    setSaveSuccessMessage(`Tersimpan otomatis: ${descSummary} (Grade ${updatedStudent.raportUmmiNilai})`);
     setTimeout(() => setSaveSuccessMessage(''), 4000);
   };
 
@@ -424,7 +428,8 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
   const handleSaveStudentRaport = () => {
     const finalName = studentNameInput.trim() || student.name;
     const is89 = isGrade8or9Student(student, classes);
-    const parsedUmmi = parseUmmiCapaian(ummiCapaianDescription, student.currentUmmiJilid, student.currentUmmiPage);
+    const parsedUmmi = parseUmmiCapaian(ummiCapaianDescription, student.currentUmmiJilid, student.currentUmmiPage, student.currentUmmiSurahAyah);
+    const isAlQuran = isUmmiAlQuranLevel(parsedUmmi.jilid);
     const updatedStudent: Student = {
       ...student,
       name: finalName,
@@ -436,6 +441,7 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
       raportNotes: teacherNotes.trim(),
       currentUmmiJilid: is89 ? '-' : parsedUmmi.jilid,
       currentUmmiPage: is89 ? 0 : parsedUmmi.page,
+      currentUmmiSurahAyah: is89 ? '' : (isAlQuran ? parsedUmmi.surahAyah : student.currentUmmiSurahAyah),
       raportUmmiCapaian: ummiCapaianDescription.trim(),
       raportUmmiNilai: ummiNilaiScore.trim(),
       raportAlpha: alphaCount,
@@ -1452,61 +1458,116 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
                   Kebijakan TP Ini: Kelas 8 & 9 Tidak Mengikuti Pembelajaran Ummi
                 </span>
               ) : (student.currentUmmiJilid && student.currentUmmiJilid !== '-') || latestUmmiRecord ? (
-                <span className="text-[10px] bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded font-bold">
-                  ✓ Tersinkronisasi Otomatis: {parseUmmiCapaian(ummiCapaianDescription, student.currentUmmiJilid, student.currentUmmiPage).jilid} hal. {parseUmmiCapaian(ummiCapaianDescription, student.currentUmmiJilid, student.currentUmmiPage).page} (Grade {ummiNilaiScore})
-                </span>
+                (() => {
+                  const pSync = parseUmmiCapaian(ummiCapaianDescription, student.currentUmmiJilid, student.currentUmmiPage, student.currentUmmiSurahAyah);
+                  return (
+                    <span className="text-[10px] bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded font-bold">
+                      ✓ Tersinkronisasi Otomatis: {pSync.jilid}{' '}
+                      {isUmmiAlQuranLevel(pSync.jilid) ? `— ${pSync.surahAyah}` : `hal. ${pSync.page}`} (Grade {ummiNilaiScore})
+                    </span>
+                  );
+                })()
               ) : null}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2 space-y-1.5">
                 <label className="block text-[11px] font-bold text-slate-700">
-                  Capaian UMMI (Jilid/Tilawah/Gharib/Tajwid):
+                  Capaian UMMI (Jilid / Tilawah Al-Qur'an / Gharib / Tajwid):
                 </label>
-                {!isGrade8or9Student(student, classes) && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    {['Pra-TK', 'Jilid 1', 'Jilid 2', 'Jilid 3', 'Jilid 4', 'Jilid 5', 'Jilid 6', "Al-Qur'an", 'Gharib', 'Tajwid', 'Turjuman', 'Munaqosyah', 'Tahfizh'].map((j) => {
-                      const currentParsed = parseUmmiCapaian(ummiCapaianDescription, student.currentUmmiJilid, student.currentUmmiPage);
-                      const isActive = currentParsed.jilid.toLowerCase() === j.toLowerCase();
-                      return (
-                        <button
-                          key={j}
-                          type="button"
-                          onClick={() => {
-                            const page = currentParsed.page || student.currentUmmiPage || 1;
-                            const nextDesc = `${j} halaman ${page}`;
-                            setUmmiCapaianDescription(nextDesc);
-                            persistUmmiQuickChange(nextDesc, ummiNilaiScore);
-                          }}
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold border transition cursor-pointer ${
-                            isActive
-                              ? 'bg-[#1E293B] text-[#D4AF37] border-slate-900 shadow-2xs'
-                              : 'bg-slate-50 hover:bg-amber-50 text-slate-700 border-slate-200'
-                          }`}
-                        >
-                          {j}
-                        </button>
-                      );
-                    })}
-                    <div className="flex items-center gap-1 ml-1 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
-                      <span className="text-[10px] font-bold text-slate-600">Hal:</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={604}
-                        value={parseUmmiCapaian(ummiCapaianDescription, student.currentUmmiJilid, student.currentUmmiPage).page}
-                        onChange={(e) => {
-                          const newPage = Math.max(1, parseInt(e.target.value, 10) || 1);
-                          const currentParsed = parseUmmiCapaian(ummiCapaianDescription, student.currentUmmiJilid, student.currentUmmiPage);
-                          const nextDesc = `${currentParsed.jilid} halaman ${newPage}`;
-                          setUmmiCapaianDescription(nextDesc);
-                          persistUmmiQuickChange(nextDesc, ummiNilaiScore);
-                        }}
-                        className="w-12 text-center text-[11px] font-bold bg-white border border-slate-300 rounded px-1 py-0.5"
-                      />
+                {!isGrade8or9Student(student, classes) && (() => {
+                  const currentParsed = parseUmmiCapaian(ummiCapaianDescription, student.currentUmmiJilid, student.currentUmmiPage, student.currentUmmiSurahAyah);
+                  const currentIsAlQuran = isUmmiAlQuranLevel(currentParsed.jilid);
+                  return (
+                    <div className="flex flex-wrap items-center gap-1">
+                      {['Pra-TK', 'Jilid 1', 'Jilid 2', 'Jilid 3', 'Jilid 4', 'Jilid 5', 'Jilid 6', "Al-Qur'an", 'Gharib', 'Tajwid', 'Turjuman', 'Munaqosyah', 'Tahfizh'].map((j) => {
+                        const isActive = currentParsed.jilid.toLowerCase() === j.toLowerCase();
+                        return (
+                          <button
+                            key={j}
+                            type="button"
+                            onClick={() => {
+                              if (isUmmiAlQuranLevel(j)) {
+                                const curSurahAyah = currentParsed.surahAyah || getStudentUmmiSurahAyah(student, latestUmmiRecord);
+                                const nextDesc = formatUmmiRaportCapaian(j, undefined, curSurahAyah);
+                                setUmmiCapaianDescription(nextDesc);
+                                persistUmmiQuickChange(nextDesc, ummiNilaiScore);
+                              } else {
+                                const page = currentParsed.page || student.currentUmmiPage || 1;
+                                const nextDesc = `${j} halaman ${page}`;
+                                setUmmiCapaianDescription(nextDesc);
+                                persistUmmiQuickChange(nextDesc, ummiNilaiScore);
+                              }
+                            }}
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold border transition cursor-pointer ${
+                              isActive
+                                ? 'bg-[#1E293B] text-[#D4AF37] border-slate-900 shadow-2xs'
+                                : 'bg-slate-50 hover:bg-amber-50 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {j}
+                          </button>
+                        );
+                      })}
+                      {currentIsAlQuran ? (
+                        <div className="flex flex-wrap items-center gap-1 ml-1 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                          <span className="text-[10px] font-bold text-emerald-800">Tilawah:</span>
+                          <select
+                            value=""
+                            onChange={(e) => {
+                              const sObj = SURAH_LIST.find(s => s.number === Number(e.target.value));
+                              if (sObj) {
+                                const newSurahAyah = `${sObj.name} : 1-${Math.min(10, sObj.totalAyahs)}`;
+                                const nextDesc = formatUmmiRaportCapaian("Al-Qur'an", undefined, newSurahAyah);
+                                setUmmiCapaianDescription(nextDesc);
+                                persistUmmiQuickChange(nextDesc, ummiNilaiScore);
+                              }
+                            }}
+                            className="text-[10px] font-semibold bg-white border border-emerald-300 rounded px-1 py-0.5 max-w-[110px]"
+                            title="Pilih Surat Al-Qur'an cepat"
+                          >
+                            <option value="">Pilih Surat...</option>
+                            {SURAH_LIST.map(s => (
+                              <option key={s.number} value={s.number}>{s.number}. {s.name}</option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            value={currentParsed.surahAyah}
+                            onChange={(e) => {
+                              const nextDesc = formatUmmiRaportCapaian("Al-Qur'an", undefined, e.target.value);
+                              setUmmiCapaianDescription(nextDesc);
+                            }}
+                            onBlur={(e) => {
+                              const nextDesc = formatUmmiRaportCapaian("Al-Qur'an", undefined, e.target.value);
+                              setUmmiCapaianDescription(nextDesc);
+                              persistUmmiQuickChange(nextDesc, ummiNilaiScore);
+                            }}
+                            placeholder="Al-Baqarah : 1-25"
+                            className="w-32 text-[11px] font-bold bg-white border border-emerald-300 rounded px-1.5 py-0.5"
+                          />
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1 ml-1 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                          <span className="text-[10px] font-bold text-slate-600">Hal:</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={604}
+                            value={currentParsed.page}
+                            onChange={(e) => {
+                              const newPage = Math.max(1, parseInt(e.target.value, 10) || 1);
+                              const nextDesc = `${currentParsed.jilid} halaman ${newPage}`;
+                              setUmmiCapaianDescription(nextDesc);
+                              persistUmmiQuickChange(nextDesc, ummiNilaiScore);
+                            }}
+                            className="w-12 text-center text-[11px] font-bold bg-white border border-slate-300 rounded px-1 py-0.5"
+                          />
+                        </div>
+                      )}
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
                 <input
                   type="text"
                   value={ummiCapaianDescription}
@@ -1518,7 +1579,7 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
                       persistUmmiQuickChange(ummiCapaianDescription, ummiNilaiScore);
                     }
                   }}
-                  placeholder="Contoh: Jilid 1 halaman 13"
+                  placeholder="Contoh: Jilid 1 halaman 13 atau Al-Qur'an — Al-Baqarah : 1-25"
                   className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg font-semibold text-xs"
                 />
               </div>
@@ -1572,24 +1633,26 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
                 <div className="flex flex-wrap gap-1.5">
                   {studentUmmiRecords.slice(0, 5).map((r) => {
                     const letter = getGradeFromScore(r.score).letter;
+                    const recIsAlQuran = isUmmiAlQuranLevel(r.jilid);
+                    const recShort = recIsAlQuran ? getUmmiRecordCapaianShort(r) : `hal. ${r.page}`;
+                    const nextDesc = formatUmmiRaportCapaian(r.jilid, r.page, recIsAlQuran ? recShort : undefined);
                     return (
                       <button
                         key={r.id}
                         type="button"
                         onClick={() => {
-                          const nextDesc = `${r.jilid} halaman ${r.page}`;
                           setUmmiCapaianDescription(nextDesc);
                           setUmmiNilaiScore(letter);
                           persistUmmiQuickChange(nextDesc, letter);
                         }}
                         className={`px-2 py-1 rounded text-[11px] font-semibold border transition cursor-pointer flex items-center gap-1 ${
-                          ummiCapaianDescription === `${r.jilid} halaman ${r.page}`
+                          ummiCapaianDescription === nextDesc
                             ? 'bg-amber-100 text-amber-950 border-amber-400 font-bold'
                             : 'bg-slate-50 hover:bg-amber-50 text-slate-700 border-slate-200'
                         }`}
                         title={`Klik untuk mengisi raport dengan data setoran tanggal ${r.date}`}
                       >
-                        <span>{r.jilid} hal. {r.page}</span>
+                        <span>{r.jilid} {recIsAlQuran ? `— ${recShort}` : recShort}</span>
                         <span className="text-slate-300">|</span>
                         <span className="text-amber-900 font-black">Grade {letter}</span>
                         <span className="text-[10px] text-slate-400">({r.date})</span>

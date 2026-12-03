@@ -35,6 +35,15 @@ import { CameraAndBarcodeScannerBox } from './CameraAndBarcodeScannerBox';
 import { buildStudentQrCodeBadgeId } from './QrAttendancePanel';
 import { getGradeFromScore, getGradeBadgeClass } from '../utils/gradeConversion';
 import { isGrade7Class, isUmmiEnrolledStudent, isGrade8or9Student } from '../utils/gradeHelper';
+import { SURAH_LIST } from '../data/quranData';
+import {
+  normalizeUmmiJilidName,
+  isUmmiAlQuranLevel,
+  getUmmiRecordCapaianShort,
+  getStudentUmmiSurahAyah,
+  getStudentUmmiShortCapaian,
+  formatUmmiRaportCapaian
+} from '../utils/ummiHelper';
 
 interface UmmiViewProps {
   ummiRecords: UmmiRecord[];
@@ -77,10 +86,11 @@ export const UmmiView: React.FC<UmmiViewProps> = ({
     module: UmmiTopicDetail;
   } | null>(null);
 
-  // State for direct inline Jilid & Page editing in the table
+  // State for direct inline Jilid & Page/Tilawah editing in the table
   const [inlineEditStudentId, setInlineEditStudentId] = useState<string | null>(null);
   const [inlineJilid, setInlineJilid] = useState<string>('Jilid 1');
   const [inlinePage, setInlinePage] = useState<number>(1);
+  const [inlineSurahAyah, setInlineSurahAyah] = useState<string>('Al-Fatihah : 1-7');
   const [deleteConfirmRecord, setDeleteConfirmRecord] = useState<UmmiRecord | null>(null);
   const [resetConfirmStudent, setResetConfirmStudent] = useState<Student | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -91,19 +101,24 @@ export const UmmiView: React.FC<UmmiViewProps> = ({
     setTimeout(() => setToastMessage(null), 3000);
   };
 
-  const handleStartInlineEdit = (student: Student, currentJilid: string, currentPage: number) => {
+  const handleStartInlineEdit = (student: Student, currentJilid: string, currentPage: number, currentSurahAyah?: string) => {
     if (userRole === 'wali') return;
     setInlineEditStudentId(student.id);
     setInlineJilid(currentJilid);
     setInlinePage(currentPage || 1);
+    setInlineSurahAyah(currentSurahAyah || getStudentUmmiSurahAyah(student, studentLatestUmmiRecords.get(student.id)));
   };
 
   const handleSaveInlineEdit = (student: Student) => {
+    const isAlQuran = isUmmiAlQuranLevel(inlineJilid);
+    const cleanSurahAyah = inlineSurahAyah.trim() || 'Al-Fatihah : 1-7';
+    const cleanPage = Number(inlinePage) || 1;
     const updatedStudent: Student = {
       ...student,
       currentUmmiJilid: inlineJilid,
-      currentUmmiPage: Number(inlinePage) || 1,
-      raportUmmiCapaian: `${inlineJilid} halaman ${Number(inlinePage) || 1}`
+      currentUmmiPage: isAlQuran ? (student.currentUmmiPage || 1) : cleanPage,
+      currentUmmiSurahAyah: isAlQuran ? cleanSurahAyah : student.currentUmmiSurahAyah,
+      raportUmmiCapaian: formatUmmiRaportCapaian(inlineJilid, cleanPage, cleanSurahAyah)
     };
     storageService.saveStudent(updatedStudent);
     setInlineEditStudentId(null);
@@ -141,15 +156,8 @@ export const UmmiView: React.FC<UmmiViewProps> = ({
 
   // Helper to normalize/clean Jilid string
   const normalizeUmmiJilid = (rawJilid?: string): string => {
-    if (!rawJilid || rawJilid === '-') return 'Jilid 1';
-    const trimmed = rawJilid.trim();
-    const lower = trimmed.toLowerCase();
-    if (lower === 'munaqasyah' || lower === 'munaqosyah') return 'Munaqosyah';
-    if (lower === 'tahfidz' || lower === 'tahfizh') return 'Tahfizh';
-    if (lower === 'alquran' || lower === "al-qur'an" || lower === 'al-quran') return "Al-Qur'an";
-    if (lower === 'ghorib' || lower === 'gharib') return 'Gharib';
-    if (lower === 'tajwid') return 'Tajwid';
-    return trimmed;
+    const norm = normalizeUmmiJilidName(rawJilid);
+    return norm === '-' ? 'Jilid 1' : norm;
   };
 
   // Helper to get student's actual active/effective Ummi Jilid (prioritaskan data master santri terkini)
@@ -217,6 +225,8 @@ export const UmmiView: React.FC<UmmiViewProps> = ({
             s.nis.toLowerCase().includes(term) ||
             effectiveJilid.toLowerCase().includes(term) ||
             (s.currentUmmiJilid || '').toLowerCase().includes(term) ||
+            (s.currentUmmiSurahAyah || '').toLowerCase().includes(term) ||
+            (rec?.tilawahRange || '').toLowerCase().includes(term) ||
             (rec?.materialName || '').toLowerCase().includes(term)
           );
         });
@@ -239,6 +249,7 @@ export const UmmiView: React.FC<UmmiViewProps> = ({
     const matchSearch = 
       (std?.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       r.materialName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (r.tilawahRange || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       r.notes.toLowerCase().includes(searchTerm.toLowerCase());
 
     const matchClass = !selectedClassFilter || std?.classId === selectedClassFilter;
@@ -642,7 +653,7 @@ export const UmmiView: React.FC<UmmiViewProps> = ({
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
                       <th className="py-3 px-3.5 w-10 text-center">No</th>
                       <th className="py-3 px-3.5">Nama Santri</th>
-                      <th className="py-3 px-3.5">Jilid & Halaman Terakhir</th>
+                      <th className="py-3 px-3.5">Jilid &amp; Capaian Terakhir</th>
                       <th className="py-3 px-3.5">Tanggal Setoran</th>
                       <th className="py-3 px-3.5">Materi Pokok</th>
                       <th className="py-3 px-3.5">Status & Hasil</th>
@@ -696,10 +707,10 @@ export const UmmiView: React.FC<UmmiViewProps> = ({
                               </div>
                             </td>
 
-                            {/* Jilid & Halaman Terakhir */}
+                            {/* Jilid & Capaian Terakhir */}
                             <td className="py-3 px-3.5 whitespace-nowrap">
                               {inlineEditStudentId === student.id ? (
-                                <div className="flex items-center gap-1.5 bg-amber-50/90 p-1.5 rounded-lg border border-amber-300 shadow-2xs">
+                                <div className="flex flex-wrap items-center gap-1.5 bg-amber-50/90 p-1.5 rounded-lg border border-amber-300 shadow-2xs">
                                   <select
                                     value={inlineJilid}
                                     onChange={(e) => setInlineJilid(e.target.value)}
@@ -709,22 +720,50 @@ export const UmmiView: React.FC<UmmiViewProps> = ({
                                       <option key={j} value={j}>{j}</option>
                                     ))}
                                   </select>
-                                  <div className="flex items-center gap-1">
-                                    <span className="text-[10px] font-bold text-slate-600">Hal:</span>
-                                    <input
-                                      type="number"
-                                      min={1}
-                                      max={605}
-                                      value={inlinePage}
-                                      onChange={(e) => setInlinePage(Number(e.target.value))}
-                                      className="w-14 py-1 px-1.5 bg-white border border-slate-300 rounded text-xs font-bold text-center text-slate-900 focus:ring-2 focus:ring-[#D4AF37] focus:outline-none"
-                                    />
-                                  </div>
+                                  {isUmmiAlQuranLevel(inlineJilid) ? (
+                                    <div className="flex items-center gap-1">
+                                      <select
+                                        value=""
+                                        onChange={(e) => {
+                                          const sObj = SURAH_LIST.find(s => s.number === Number(e.target.value));
+                                          if (sObj) {
+                                            setInlineSurahAyah(`${sObj.name} : 1-${Math.min(10, sObj.totalAyahs)}`);
+                                          }
+                                        }}
+                                        className="w-24 py-1 px-1 bg-white border border-slate-300 rounded text-[10px] font-semibold text-slate-700"
+                                        title="Pilih Surat cepat"
+                                      >
+                                        <option value="">Surat...</option>
+                                        {SURAH_LIST.map(s => (
+                                          <option key={s.number} value={s.number}>{s.number}. {s.name}</option>
+                                        ))}
+                                      </select>
+                                      <input
+                                        type="text"
+                                        value={inlineSurahAyah}
+                                        onChange={(e) => setInlineSurahAyah(e.target.value)}
+                                        placeholder="Al-Baqarah : 1-25"
+                                        className="w-36 py-1 px-2 bg-white border border-emerald-300 rounded text-xs font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                                      />
+                                    </div>
+                                  ) : (
+                                    <div className="flex items-center gap-1">
+                                      <span className="text-[10px] font-bold text-slate-600">Hal:</span>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        max={605}
+                                        value={inlinePage}
+                                        onChange={(e) => setInlinePage(Number(e.target.value))}
+                                        className="w-14 py-1 px-1.5 bg-white border border-slate-300 rounded text-xs font-bold text-center text-slate-900 focus:ring-2 focus:ring-[#D4AF37] focus:outline-none"
+                                      />
+                                    </div>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => handleSaveInlineEdit(student)}
                                     className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] cursor-pointer shadow-2xs"
-                                    title="Simpan Jilid & Halaman"
+                                    title="Simpan Capaian Ummi"
                                   >
                                     Simpan
                                   </button>
@@ -742,13 +781,18 @@ export const UmmiView: React.FC<UmmiViewProps> = ({
                                   {(() => {
                                     const effJilid = getStudentEffectiveJilid(student);
                                     const effPage = student.currentUmmiPage !== undefined && student.currentUmmiPage !== null ? student.currentUmmiPage : (latestRecord ? latestRecord.page : 1);
+                                    const isAlQuran = isUmmiAlQuranLevel(effJilid);
+                                    const effSurahAyah = isAlQuran ? getStudentUmmiSurahAyah(student, latestRecord) : undefined;
+                                    const capaianLabel = isAlQuran
+                                      ? getStudentUmmiShortCapaian(student, latestRecord)
+                                      : `Hal. ${effPage}`;
                                     const isMun = effJilid === 'Munaqosyah';
                                     const isTah = effJilid === 'Tahfizh';
                                     return (
                                       <>
                                         <span 
-                                          onClick={() => handleStartInlineEdit(student, effJilid, effPage)}
-                                          title={userRole !== 'wali' ? 'Klik untuk mengubah Jilid & Halaman santri ini' : undefined}
+                                          onClick={() => handleStartInlineEdit(student, effJilid, effPage, effSurahAyah)}
+                                          title={userRole !== 'wali' ? (isAlQuran ? 'Klik untuk mengubah Jilid & Surat/Ayat tilawah santri ini' : 'Klik untuk mengubah Jilid & Halaman santri ini') : undefined}
                                           className={`px-2.5 py-0.5 rounded-md font-black text-xs shadow-2xs ${userRole !== 'wali' ? 'cursor-pointer hover:ring-2 hover:ring-[#D4AF37]' : ''} ${
                                             isMun 
                                               ? 'bg-emerald-800 text-emerald-200' 
@@ -760,17 +804,17 @@ export const UmmiView: React.FC<UmmiViewProps> = ({
                                           {effJilid}
                                         </span>
                                         <span 
-                                          onClick={() => handleStartInlineEdit(student, effJilid, effPage)}
-                                          className={`font-bold text-slate-800 text-xs ${userRole !== 'wali' ? 'cursor-pointer hover:text-[#8C7015]' : ''}`}
+                                          onClick={() => handleStartInlineEdit(student, effJilid, effPage, effSurahAyah)}
+                                          className={`font-bold text-xs ${isAlQuran ? 'text-emerald-800' : 'text-slate-800'} ${userRole !== 'wali' ? 'cursor-pointer hover:text-[#8C7015]' : ''}`}
                                         >
-                                          Hal. {effPage}
+                                          {capaianLabel}
                                         </span>
                                         {userRole !== 'wali' && (
                                           <button
                                             type="button"
-                                            onClick={() => handleStartInlineEdit(student, effJilid, effPage)}
+                                            onClick={() => handleStartInlineEdit(student, effJilid, effPage, effSurahAyah)}
                                             className="p-1 text-slate-400 hover:text-amber-700 hover:bg-amber-50 rounded transition cursor-pointer"
-                                            title="Ubah Jilid & Halaman"
+                                            title={isAlQuran ? "Ubah Jilid & Surat/Ayat Tilawah" : "Ubah Jilid & Halaman"}
                                           >
                                             <Edit3 className="w-3 h-3" />
                                           </button>
@@ -991,7 +1035,7 @@ export const UmmiView: React.FC<UmmiViewProps> = ({
                       </div>
                     </th>
                     <th className="py-3 px-3">Jilid</th>
-                    <th className="py-3 px-3">Halaman</th>
+                    <th className="py-3 px-3">Capaian (Hal / Tilawah)</th>
                     <th className="py-3 px-3">Materi Pokok</th>
                     <th className="py-3 px-3">Status</th>
                     <th 
@@ -1043,7 +1087,9 @@ export const UmmiView: React.FC<UmmiViewProps> = ({
                         </td>
                         <td className="py-3 px-3 font-mono text-slate-500 whitespace-nowrap">{r.date}</td>
                         <td className="py-3 px-3 font-bold text-slate-800">{r.jilid}</td>
-                        <td className="py-3 px-3 font-semibold">Hal. {r.page}</td>
+                        <td className={`py-3 px-3 font-semibold ${isUmmiAlQuranLevel(r.jilid) ? 'text-emerald-800' : ''}`}>
+                          {isUmmiAlQuranLevel(r.jilid) ? getUmmiRecordCapaianShort(r) : `Hal. ${r.page}`}
+                        </td>
                         <td className="py-3 px-3 text-slate-800 font-medium">{r.materialName}</td>
                         <td className="py-3 px-3 whitespace-nowrap">
                           <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
@@ -1342,7 +1388,11 @@ export const UmmiView: React.FC<UmmiViewProps> = ({
                   <strong className="text-slate-800">
                     {students.find(s => s.id === deleteConfirmRecord.studentId || s.nis === deleteConfirmRecord.studentId)?.name || 'Santri'}
                   </strong>{' '}
-                  ({deleteConfirmRecord.jilid} Hal. {deleteConfirmRecord.page} pada {deleteConfirmRecord.date}). Data capaian Jilid santri akan disesuaikan secara otomatis.
+                  ({deleteConfirmRecord.jilid}{' '}
+                  {isUmmiAlQuranLevel(deleteConfirmRecord.jilid)
+                    ? getUmmiRecordCapaianShort(deleteConfirmRecord)
+                    : `Hal. ${deleteConfirmRecord.page}`}{' '}
+                  pada {deleteConfirmRecord.date}). Data capaian Jilid santri akan disesuaikan secara otomatis.
                 </p>
               </div>
             </div>

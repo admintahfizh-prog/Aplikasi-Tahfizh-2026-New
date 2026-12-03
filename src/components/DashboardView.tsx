@@ -36,12 +36,19 @@ import {
   Cell,
   Legend
 } from 'recharts';
-import { Student, Teacher, ClassItem, MemorizationRecord, UmmiRecord, TargetProgress, User } from '../types';
+import { Student, Teacher, ClassItem, MemorizationRecord, UmmiRecord, TargetProgress, User, TermName } from '../types';
 import { AvatarBadge } from './AvatarBadge';
 import { Card3D } from './Card3D';
 import { storageService } from '../services/storageService';
 import { resolveCurrentTeacher } from '../utils/halaqahHelper';
-import { isGrade8or9Student } from '../utils/gradeHelper';
+import { isGrade8or9Student, isClass7Bto7E } from '../utils/gradeHelper';
+import { isUmmiAlQuranLevel, getStudentUmmiShortCapaian } from '../utils/ummiHelper';
+import { 
+  TERM_DEFINITIONS, 
+  getStudentStandardTermTarget, 
+  evaluateHafalanTerm, 
+  evaluateUmmiTerm 
+} from '../data/targetTermData';
 
 interface DashboardViewProps {
   students: Student[];
@@ -103,8 +110,96 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [activeUser, students, currentTeacher]);
 
   const [selectedTargetStudentId, setSelectedTargetStudentId] = React.useState<string>('user-default');
+  
+  // Pilihan Target per Term (3 Bulan): 'Term 1' (Jul-Sep), 'Term 2' (Okt-Des), 'Term 3' (Jan-Mar), 'Term 4' (Apr-Jun), atau 'all' (Kumulatif 1 Tahun)
+  const [selectedTargetTerm, setSelectedTargetTerm] = React.useState<TermName | 'all'>('Term 1');
 
-  // Compute 'Target Capaian Hafalan' summary for the current user
+  // Helper untuk menghitung capaian & target santri berdasarkan Term aktif (per 3 bulan)
+  const getStudentTermTargetInfo = React.useCallback((std: Student, term: TermName | 'all') => {
+    const isGr89 = isGrade8or9Student(std, classesList);
+
+    if (term === 'all') {
+      const targetJuz = Math.max(0.5, Number(std.targetJuz) || 1);
+      const achievedJuz = Number(std.totalJuzHafal) || 0;
+      const tahfizhPct = Math.min(100, Math.round((achievedJuz / targetJuz) * 100));
+
+      let ummiPct = 100;
+      if (!isGr89) {
+        const jilidNum = std.currentUmmiJilid?.includes('1') ? 25 :
+                         std.currentUmmiJilid?.includes('2') ? 50 :
+                         std.currentUmmiJilid?.includes('3') ? 75 :
+                         std.currentUmmiJilid?.includes('Qur') ? 90 : 80;
+        ummiPct = Math.min(100, jilidNum);
+      }
+
+      return {
+        targetJuz,
+        targetText: `${targetJuz} Juz`,
+        achievedJuz,
+        tahfizhPct,
+        ummiPct: isGr89 ? 0 : ummiPct,
+        isTuntas: tahfizhPct >= 70,
+        targetUmmiText: 'Tuntas Al-Qur\'an / Munaqosyah',
+        deadline: '30 Jun 2027',
+        statusLabel: tahfizhPct >= 70 ? 'Sesuai Target' : tahfizhPct >= 40 ? 'Progres Berjalan' : 'Perlu Akselerasi'
+      };
+    }
+
+    // Target per Term (3 Bulan)
+    const storedHfl = targets.find(t => 
+      t.studentId === std.id && 
+      t.term === term && 
+      (t.category === 'Hafalan' || !t.category)
+    );
+    const stdHafalan = getStudentStandardTermTarget(std, term, 'Hafalan', classesList);
+    const targetJuz = (storedHfl?.targetJuz !== undefined && storedHfl.targetJuz > 0)
+      ? storedHfl.targetJuz
+      : stdHafalan.targetNumber;
+
+    const targetText = storedHfl?.targetSuratAyat || (stdHafalan.targetValue === 'Al-Kautsar : 3' ? 'Al-Kautsar : 3' : `${targetJuz} Juz`);
+    const achievedJuz = Number(std.totalJuzHafal) || 0;
+    const evalHfl = evaluateHafalanTerm(achievedJuz, targetJuz);
+    const tahfizhPct = evalHfl.percentage;
+    const isTuntas = evalHfl.status === 'on-track' || tahfizhPct >= 70;
+
+    let ummiPct = 0;
+    let targetUmmiText = 'Diganti Ibadah Harian';
+    if (!isGr89) {
+      const storedUmmi = targets.find(t => 
+        t.studentId === std.id && 
+        t.term === term && 
+        t.category === 'Ummi'
+      );
+      const stdUmmi = getStudentStandardTermTarget(std, term, 'Ummi', classesList);
+      const targetJilid = storedUmmi?.targetUmmiJilid || stdUmmi.targetJilid || 'Jilid 1';
+      const targetPage = storedUmmi?.targetUmmiPage || stdUmmi.targetPage || 40;
+      targetUmmiText = isUmmiAlQuranLevel(targetJilid)
+        ? `${targetJilid} (${storedUmmi?.targetUmmiSuratAyat || stdUmmi.targetSuratAyat || 'Al-Baqarah : 1-141'})`
+        : `${targetJilid} Hal ${targetPage}`;
+
+      const evalUmmi = evaluateUmmiTerm(
+        std.currentUmmiJilid || 'Jilid 1',
+        std.currentUmmiPage || 1,
+        targetJilid,
+        targetPage
+      );
+      ummiPct = evalUmmi.percentage;
+    }
+
+    return {
+      targetJuz,
+      targetText,
+      achievedJuz,
+      tahfizhPct,
+      ummiPct: isGr89 ? 0 : ummiPct,
+      isTuntas,
+      targetUmmiText,
+      deadline: stdHafalan.deadline,
+      statusLabel: evalHfl.status
+    };
+  }, [targets, classesList]);
+
+  // Compute 'Target Capaian Hafalan' summary for the current user & active Term
   const userTargetSummary = React.useMemo(() => {
     const targetList =
       selectedTargetStudentId !== 'user-default'
@@ -113,30 +208,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         ? userScopedStudents
         : students;
 
+    const infos = targetList.map(s => getStudentTermTargetInfo(s, selectedTargetTerm));
     const totalAchievedJuz = Number(
-      targetList.reduce((sum, s) => sum + (Number(s.totalJuzHafal) || 0), 0).toFixed(2)
+      infos.reduce((sum, item) => sum + item.achievedJuz, 0).toFixed(2)
     );
     const totalTargetJuz = Number(
-      targetList.reduce((sum, s) => sum + Math.max(0.5, Number(s.targetJuz) || 1), 0).toFixed(2)
+      infos.reduce((sum, item) => sum + item.targetJuz, 0).toFixed(2)
     );
     const rawPercent = totalTargetJuz > 0 ? Math.round((totalAchievedJuz / totalTargetJuz) * 100) : 0;
     const completedPercentage = Math.min(100, Math.max(0, rawPercent));
     const remainingPercentage = Math.max(0, 100 - completedPercentage);
     const remainingJuz = Number(Math.max(0, totalTargetJuz - totalAchievedJuz).toFixed(2));
 
-    const studentsMeetingTarget = targetList.filter(s => {
-      const tJuz = Math.max(0.5, Number(s.targetJuz) || 1);
-      const pct = Math.round(((Number(s.totalJuzHafal) || 0) / tJuz) * 100);
-      return pct >= 70;
-    }).length;
-
+    const studentsMeetingTarget = infos.filter(item => item.isTuntas).length;
     const singleStudent = targetList.length === 1 ? targetList[0] : null;
+    const singleStudentInfo = singleStudent ? getStudentTermTargetInfo(singleStudent, selectedTargetTerm) : null;
+
+    const termLabel = selectedTargetTerm === 'all' 
+      ? 'Kumulatif (1 Tahun)' 
+      : `${selectedTargetTerm} (3 Bulan)`;
 
     const scopeLabel = singleStudent
-      ? `Santri: ${singleStudent.name}`
+      ? `Santri: ${singleStudent.name} • ${termLabel}`
       : activeUser?.role === 'guru' && currentTeacher
-      ? `Halaqah ${currentTeacher.name} (${targetList.length} Santri)`
-      : `Target Kumulatif ${activeUser?.name || 'Koordinator'} (${targetList.length} Santri)`;
+      ? `Halaqah ${currentTeacher.name} • ${termLabel} (${targetList.length} Santri)`
+      : `Target ${termLabel} (${targetList.length} Santri)`;
 
     const statusBadge =
       completedPercentage >= 70
@@ -154,10 +250,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       studentsMeetingTarget,
       totalCount: targetList.length,
       singleStudent,
+      singleStudentInfo,
       scopeLabel,
-      statusBadge
+      statusBadge,
+      termLabel
     };
-  }, [selectedTargetStudentId, students, userScopedStudents, activeUser, currentTeacher]);
+  }, [
+    selectedTargetStudentId, 
+    students, 
+    userScopedStudents, 
+    activeUser, 
+    currentTeacher, 
+    selectedTargetTerm, 
+    getStudentTermTargetInfo
+  ]);
+
   const todayStr = new Date().toISOString().split('T')[0];
 
   // Calculate statistics
@@ -176,7 +283,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     ? Math.round(students.reduce((acc, s) => acc + (s.avgScore || 80), 0) / students.length)
     : 85;
 
-  const studentsOnTarget = targets.filter(t => t.percentage >= 60).length;
+  // Santri on target for selected term
+  const studentsOnTarget = React.useMemo(() => {
+    return students.filter(s => getStudentTermTargetInfo(s, selectedTargetTerm).isTuntas).length;
+  }, [students, selectedTargetTerm, getStudentTermTargetInfo]);
+
   const studentsNeedHelp = students.filter(s => s.avgScore < 75 || s.currentUmmiJilid === 'Jilid 1' || s.currentUmmiJilid === 'Jilid 2').length;
 
   // Chart 1: Monthly Memorization Progress Data
@@ -191,13 +302,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     { month: 'Agu (Kini)', ayat: 1840, juz: 9.2, setoran: 168 },
   ];
 
-  // Chart 2: Capaian Siswa Distribution (<25%, 25-50%, 51-75%, 76-100%)
-  const capaianDistribution = [
-    { range: '< 25%', count: targets.filter(t => t.percentage < 25).length || 1, fill: '#ef4444' },
-    { range: '25–50%', count: targets.filter(t => t.percentage >= 25 && t.percentage <= 50).length || 3, fill: '#f59e0b' },
-    { range: '51–75%', count: targets.filter(t => t.percentage > 50 && t.percentage <= 75).length || 4, fill: '#3b82f6' },
-    { range: '76–100%', count: targets.filter(t => t.percentage > 75).length || 4, fill: '#D4AF37' },
-  ];
+  // Chart 2: Capaian Siswa Distribution based on Selected Term Target
+  const capaianDistribution = React.useMemo(() => {
+    const list = students.map(s => getStudentTermTargetInfo(s, selectedTargetTerm).tahfizhPct);
+    return [
+      { range: '< 25%', count: list.filter(p => p < 25).length, fill: '#ef4444' },
+      { range: '25–50%', count: list.filter(p => p >= 25 && p <= 50).length, fill: '#f59e0b' },
+      { range: '51–75%', count: list.filter(p => p > 50 && p <= 75).length, fill: '#3b82f6' },
+      { range: '76–100%', count: list.filter(p => p > 75).length, fill: '#D4AF37' },
+    ];
+  }, [students, selectedTargetTerm, getStudentTermTargetInfo]);
 
   // Chart 3: Nilai Breakdown
   const scoreCategories = [
@@ -246,37 +360,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     });
   }, [students, targetJenjangFilter, targetClassFilter, getStudentJenjang]);
 
-  // Compute stats per Jenjang or per Class for the Chart
+  // Compute stats per Jenjang or per Class for the Chart based on Selected Term Target
   const targetBarChartData = React.useMemo(() => {
+    const termLabel = selectedTargetTerm === 'all' ? 'Kumulatif' : selectedTargetTerm;
+
     // If specific class chosen: show students in that class
     if (targetClassFilter !== 'all') {
       const targetCls = classesList.find(c => c.id === targetClassFilter);
       const clsStudents = students.filter(s => s.classId === targetClassFilter);
       return clsStudents.map(std => {
         const isGr89 = isGrade8or9Student(std, classesList);
-        const tJuz = Math.max(0.5, Number(std.targetJuz) || 1);
-        const hJuz = Number(std.totalJuzHafal) || 0;
-        const pctTahfizh = Math.min(100, Math.round((hJuz / tJuz) * 100));
-
-        let pctUmmi = 100;
-        if (!isGr89) {
-          const jilidNum = std.currentUmmiJilid?.includes('1') ? 25 :
-                           std.currentUmmiJilid?.includes('2') ? 50 :
-                           std.currentUmmiJilid?.includes('3') ? 75 :
-                           std.currentUmmiJilid?.includes('Qur') ? 90 : 80;
-          pctUmmi = Math.min(100, jilidNum);
-        }
+        const info = getStudentTermTargetInfo(std, selectedTargetTerm);
 
         return {
           name: std.name.split(' ').slice(0, 2).join(' '),
           fullName: std.name,
           kelas: targetCls?.name || '-',
-          tahfizhPct: pctTahfizh,
-          ummiPct: isGr89 ? 0 : pctUmmi,
+          tahfizhPct: info.tahfizhPct,
+          ummiPct: isGr89 ? 0 : info.ummiPct,
           isGrade89: isGr89,
-          tuntas: pctTahfizh >= 70,
-          capaianJuz: hJuz,
-          targetJuz: tJuz
+          tuntas: info.isTuntas,
+          capaianJuz: info.achievedJuz,
+          targetJuz: info.targetJuz,
+          targetText: info.targetText,
+          targetUmmiText: info.targetUmmiText,
+          termName: termLabel
         };
       });
     }
@@ -297,39 +405,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             isGrade89: targetJenjangFilter !== '7',
             totalSantri: 0,
             santriTuntas: 0,
-            avgJuz: 0
+            avgJuz: 0,
+            termName: termLabel
           };
         }
 
+        const infos = stdsInCls.map(s => getStudentTermTargetInfo(s, selectedTargetTerm));
         const avgTahfizhPct = Math.round(
-          stdsInCls.reduce((sum, s) => {
-            const tJuz = Math.max(0.5, Number(s.targetJuz) || 1);
-            const hJuz = Number(s.totalJuzHafal) || 0;
-            return sum + Math.min(100, Math.round((hJuz / tJuz) * 100));
-          }, 0) / count
+          infos.reduce((sum, item) => sum + item.tahfizhPct, 0) / count
         );
 
         const isGr89 = targetJenjangFilter !== '7';
         let avgUmmiPct = 0;
         if (!isGr89) {
           avgUmmiPct = Math.round(
-            stdsInCls.reduce((sum, s) => {
-              const jNum = s.currentUmmiJilid?.includes('1') ? 25 :
-                           s.currentUmmiJilid?.includes('2') ? 50 :
-                           s.currentUmmiJilid?.includes('3') ? 75 :
-                           s.currentUmmiJilid?.includes('Qur') ? 90 : 80;
-              return sum + jNum;
-            }, 0) / count
+            infos.reduce((sum, item) => sum + item.ummiPct, 0) / count
           );
         }
 
-        const santriTuntas = stdsInCls.filter(s => {
-          const tJuz = Math.max(0.5, Number(s.targetJuz) || 1);
-          const hJuz = Number(s.totalJuzHafal) || 0;
-          return (hJuz / tJuz) >= 0.7;
-        }).length;
-
-        const totalJuz = Number(stdsInCls.reduce((sum, s) => sum + (Number(s.totalJuzHafal) || 0), 0).toFixed(1));
+        const santriTuntas = infos.filter(item => item.isTuntas).length;
+        const totalJuz = Number(infos.reduce((sum, item) => sum + item.achievedJuz, 0).toFixed(1));
 
         return {
           name: cls.name,
@@ -340,7 +435,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           isGrade89: isGr89,
           totalSantri: count,
           santriTuntas,
-          avgJuz: Number((totalJuz / count).toFixed(2))
+          avgJuz: Number((totalJuz / count).toFixed(2)),
+          termName: termLabel
         };
       });
     }
@@ -356,33 +452,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       const stds = students.filter(s => getStudentJenjang(s) === j.key);
       const count = stds.length || 1;
       const isGr89 = j.key !== '7';
+      const infos = stds.map(s => getStudentTermTargetInfo(s, selectedTargetTerm));
 
       const avgTahfizhPct = Math.round(
-        stds.reduce((sum, s) => {
-          const tJuz = Math.max(0.5, Number(s.targetJuz) || 1);
-          const hJuz = Number(s.totalJuzHafal) || 0;
-          return sum + Math.min(100, Math.round((hJuz / tJuz) * 100));
-        }, 0) / count
+        infos.reduce((sum, item) => sum + item.tahfizhPct, 0) / count
       );
 
       let avgUmmiPct = 0;
       if (!isGr89) {
         avgUmmiPct = Math.round(
-          stds.reduce((sum, s) => {
-            const jNum = s.currentUmmiJilid?.includes('1') ? 25 :
-                         s.currentUmmiJilid?.includes('2') ? 50 :
-                         s.currentUmmiJilid?.includes('3') ? 75 :
-                         s.currentUmmiJilid?.includes('Qur') ? 90 : 80;
-            return sum + jNum;
-          }, 0) / count
+          infos.reduce((sum, item) => sum + item.ummiPct, 0) / count
         );
       }
 
-      const santriTuntas = stds.filter(s => {
-        const tJuz = Math.max(0.5, Number(s.targetJuz) || 1);
-        const hJuz = Number(s.totalJuzHafal) || 0;
-        return (hJuz / tJuz) >= 0.7;
-      }).length;
+      const santriTuntas = infos.filter(item => item.isTuntas).length;
 
       return {
         name: j.label,
@@ -393,7 +476,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         isGrade89: isGr89,
         totalSantri: stds.length,
         santriTuntas,
-        tuntasPct: Math.round((santriTuntas / count) * 100)
+        tuntasPct: Math.round((santriTuntas / count) * 100),
+        termName: termLabel
       };
     });
   }, [
@@ -402,36 +486,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     classesList,
     students,
     availableClassesForJenjang,
-    getStudentJenjang
+    getStudentJenjang,
+    selectedTargetTerm,
+    getStudentTermTargetInfo
   ]);
 
-  // Summary Metrics for the currently selected scope
+  // Summary Metrics for the currently selected scope & selected Term
   const targetScopeMetrics = React.useMemo(() => {
     const list = targetScopeStudents.length > 0 ? targetScopeStudents : students;
     const count = list.length;
-    const totalAchievedJuz = Number(list.reduce((sum, s) => sum + (Number(s.totalJuzHafal) || 0), 0).toFixed(1));
-    const totalTargetJuz = Number(list.reduce((sum, s) => sum + Math.max(0.5, Number(s.targetJuz) || 1), 0).toFixed(1));
-    const avgTahfizhPct = count > 0 ? Math.round((totalAchievedJuz / (totalTargetJuz || 1)) * 100) : 0;
+    const infos = list.map(s => getStudentTermTargetInfo(s, selectedTargetTerm));
+    const totalAchievedJuz = Number(infos.reduce((sum, item) => sum + item.achievedJuz, 0).toFixed(1));
+    const totalTargetJuz = Number(infos.reduce((sum, item) => sum + item.targetJuz, 0).toFixed(1));
+    const avgTahfizhPct = count > 0 ? Math.round(infos.reduce((sum, item) => sum + item.tahfizhPct, 0) / count) : 0;
     
-    const tuntasCount = list.filter(s => {
-      const tJuz = Math.max(0.5, Number(s.targetJuz) || 1);
-      const hJuz = Number(s.totalJuzHafal) || 0;
-      return (hJuz / tJuz) >= 0.7;
-    }).length;
+    const tuntasCount = infos.filter(item => item.isTuntas).length;
     const belumTuntasCount = Math.max(0, count - tuntasCount);
 
     const grade7List = list.filter(s => getStudentJenjang(s) === '7');
+    const grade7Infos = grade7List.map(s => getStudentTermTargetInfo(s, selectedTargetTerm));
     const avgUmmiPct = grade7List.length > 0
       ? Math.round(
-          grade7List.reduce((sum, s) => {
-            const jNum = s.currentUmmiJilid?.includes('1') ? 25 :
-                         s.currentUmmiJilid?.includes('2') ? 50 :
-                         s.currentUmmiJilid?.includes('3') ? 75 :
-                         s.currentUmmiJilid?.includes('Qur') ? 90 : 80;
-            return sum + jNum;
-          }, 0) / grade7List.length
+          grade7Infos.reduce((sum, item) => sum + item.ummiPct, 0) / grade7List.length
         )
       : null;
+
+    const termLabel = selectedTargetTerm === 'all' 
+      ? 'Kumulatif (1 Tahun)' 
+      : `${selectedTargetTerm} (3 Bulan)`;
 
     return {
       count,
@@ -442,9 +524,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       belumTuntasCount,
       tuntasRatioPct: count > 0 ? Math.round((tuntasCount / count) * 100) : 0,
       avgUmmiPct,
-      grade7Count: grade7List.length
+      grade7Count: grade7List.length,
+      termLabel
     };
-  }, [targetScopeStudents, students, getStudentJenjang]);
+  }, [targetScopeStudents, students, getStudentJenjang, selectedTargetTerm, getStudentTermTargetInfo]);
 
   return (
     <div className="space-y-6 pb-12 animate-in fade-in duration-300">
@@ -574,13 +657,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
               <span className="text-slate-300 hidden sm:inline">|</span>
               <div className="text-xs font-bold text-slate-700">
-                Capaian Saat Ini:{' '}
+                Capaian {userTargetSummary.termLabel}:{' '}
                 <span className="text-[#8C7015] font-extrabold">
                   {userTargetSummary.totalAchievedJuz} Juz
                 </span>{' '}
                 dari Target{' '}
                 <span className="text-slate-900 font-extrabold">
-                  {userTargetSummary.totalTargetJuz} Juz
+                  {userTargetSummary.singleStudentInfo?.targetText || `${userTargetSummary.totalTargetJuz} Juz`}
                 </span>{' '}
                 <span className="text-slate-500 font-normal">
                   (Sisa {userTargetSummary.remainingJuz} Juz / {userTargetSummary.remainingPercentage}%)
@@ -606,7 +689,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span>0% (Awal)</span>
                 <span className="text-emerald-700 font-bold">Target Minimal On-Track: 70%</span>
                 <span className="text-slate-800 font-bold">
-                  Target Penuh: 100% ({userTargetSummary.totalTargetJuz} Juz)
+                  Target {userTargetSummary.termLabel}: 100% ({userTargetSummary.singleStudentInfo?.targetText || `${userTargetSummary.totalTargetJuz} Juz`})
                 </span>
               </div>
             </div>
@@ -614,38 +697,57 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           {/* Right Controls & Quick Metrics */}
           <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end justify-between gap-2.5 shrink-0 border-t lg:border-t-0 pt-3 lg:pt-0 border-slate-100">
-            {activeUser?.role !== 'wali' && (
-              <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {activeUser?.role !== 'wali' && (
+                <div className="flex items-center gap-1.5">
+                  <label className="text-[11px] font-bold text-slate-500 whitespace-nowrap">
+                    Fokus:
+                  </label>
+                  <select
+                    value={selectedTargetStudentId}
+                    onChange={e => setSelectedTargetStudentId(e.target.value)}
+                    className="py-1.5 px-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#D4AF37] focus:outline-none max-w-[150px] truncate"
+                  >
+                    <option value="user-default">
+                      {activeUser?.role === 'guru' && currentTeacher
+                        ? `Halaqah Saya (${userScopedStudents.length} Santri)`
+                        : `Semua Santri (${students.length} Santri)`}
+                    </option>
+                    {userScopedStudents.map(std => (
+                      <option key={std.id} value={std.id}>
+                        {std.name} ({std.totalJuzHafal}/{std.targetJuz} Juz)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="flex items-center gap-1.5">
                 <label className="text-[11px] font-bold text-slate-500 whitespace-nowrap">
-                  Fokus Target:
+                  Term:
                 </label>
                 <select
-                  value={selectedTargetStudentId}
-                  onChange={e => setSelectedTargetStudentId(e.target.value)}
-                  className="py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#D4AF37] focus:outline-none"
+                  value={selectedTargetTerm}
+                  onChange={e => setSelectedTargetTerm(e.target.value as TermName | 'all')}
+                  className="py-1.5 px-2 bg-amber-50 border border-amber-300 rounded-lg text-xs font-extrabold text-[#8C7015] focus:bg-white focus:ring-2 focus:ring-[#D4AF37] focus:outline-none cursor-pointer"
                 >
-                  <option value="user-default">
-                    {activeUser?.role === 'guru' && currentTeacher
-                      ? `Halaqah Saya (${userScopedStudents.length} Santri)`
-                      : `Semua Santri (${students.length} Santri)`}
-                  </option>
-                  {userScopedStudents.map(std => (
-                    <option key={std.id} value={std.id}>
-                      {std.name} ({std.totalJuzHafal}/{std.targetJuz} Juz)
-                    </option>
-                  ))}
+                  <option value="Term 1">Term 1 (Jul-Sep)</option>
+                  <option value="Term 2">Term 2 (Okt-Des)</option>
+                  <option value="Term 3">Term 3 (Jan-Mar)</option>
+                  <option value="Term 4">Term 4 (Apr-Jun)</option>
+                  <option value="all">Kumulatif (1 Thn)</option>
                 </select>
               </div>
-            )}
+            </div>
 
             <div className="flex items-center gap-2.5">
               <div className="px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-right">
                 <span className="text-[10px] font-bold text-slate-400 uppercase block">
-                  {userTargetSummary.singleStudent ? 'Hafalan Terakhir' : 'Santri On-Target'}
+                  {userTargetSummary.singleStudent ? 'Status Target' : 'Santri On-Target'}
                 </span>
                 <span className="text-xs font-extrabold text-slate-800">
                   {userTargetSummary.singleStudent
-                    ? userTargetSummary.singleStudent.lastHafalan || 'Belum ada'
+                    ? userTargetSummary.singleStudentInfo?.statusLabel || 'Sesuai Target'
                     : `${userTargetSummary.studentsMeetingTarget} dari ${userTargetSummary.totalCount} Santri`}
                 </span>
               </div>
@@ -655,7 +757,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 onClick={() => onNavigate('targets')}
                 className="btn-3d px-3.5 py-2 rounded-lg bg-[#1E293B] hover:bg-slate-800 text-white font-bold text-xs shadow-2xs transition flex items-center gap-1.5 cursor-pointer shrink-0"
               >
-                <span>Detail Target</span>
+                <span>Atur Target</span>
                 <ArrowUpRight className="w-3.5 h-3.5 text-[#D4AF37]" />
               </button>
             </div>
@@ -674,18 +776,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div>
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/30 text-[10px] font-bold uppercase tracking-wider mb-2">
                 <Sparkles className="w-3 h-3" />
-                Target Tahfizh Semester Ganjil 2026/2027
+                Target Tahfizh {selectedTargetTerm === 'all' ? 'Tahun Ajaran 2026/2027' : `${selectedTargetTerm} (3 Bulan) • T.A. 2026/2027`}
               </div>
               <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
                 Ringkasan Capaian &amp; Akselerasi Santri
               </h2>
               <p className="text-xs text-slate-300 max-w-xl mt-1 leading-relaxed">
-                Evaluasi progres kumulatif target 1–3 Juz Al-Qur'an dan kelulusan Jilid 1–3 Buku Ummi Dewasa.
+                Evaluasi progres {selectedTargetTerm === 'all' ? 'kumulatif 1 tahun' : `target ${selectedTargetTerm} (3 bulan)`} hafalan Al-Qur'an dan kelulusan materi Metode Ummi.
               </p>
             </div>
             <div className="hidden sm:flex flex-col items-end">
-              <span className="text-2xl font-bold text-[#D4AF37]">{studentsOnTarget}/{targets.length}</span>
-              <span className="text-[10px] text-slate-400 uppercase font-semibold">Santri On-Target</span>
+              <span className="text-2xl font-bold text-[#D4AF37]">{studentsOnTarget}/{totalStudents}</span>
+              <span className="text-[10px] text-slate-400 uppercase font-semibold">
+                Santri On-Target ({selectedTargetTerm === 'all' ? 'Tahunan' : selectedTargetTerm})
+              </span>
             </div>
           </div>
 
@@ -789,138 +893,232 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* ========================================================================= */}
       <div className="floating-3d-panel bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-5">
         {/* Header & Filter Controls */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-          <div>
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-amber-50 text-[#8C7015] border border-[#D4AF37]/40 text-[11px] font-extrabold uppercase tracking-wider mb-1.5">
-              <School className="w-3.5 h-3.5 text-[#D4AF37]" />
-              Monitoring Target Rombel & Jenjang
+        <div className="flex flex-col gap-4 border-b border-slate-100 pb-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-amber-50 text-[#8C7015] border border-[#D4AF37]/40 text-[11px] font-extrabold uppercase tracking-wider mb-1.5">
+                <School className="w-3.5 h-3.5 text-[#D4AF37]" />
+                Monitoring Target Rombel & Jenjang
+              </div>
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight flex items-center gap-2">
+                Grafik Ketercapaian Target Hafalan & Ummi
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Evaluasi capaian hafalan Qur'an dan pembelajaran Ummi berdasarkan target per Term (3 Bulan) atau Kumulatif Tahunan
+              </p>
             </div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight flex items-center gap-2">
-              Grafik Ketercapaian Target Hafalan & Ummi
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Evaluasi target hafalan Qur'an dan pembelajaran Ummi dibedakan per jenjang (Kelas 7, 8, 9) dan per rombel kelas
-            </p>
+
+            {/* Tombol Akses Kelola Target */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('targets')}
+                className="btn-3d px-3.5 py-2 rounded-xl bg-[#1E293B] hover:bg-slate-800 text-white font-bold text-xs shadow-2xs transition flex items-center gap-1.5 cursor-pointer shrink-0"
+                title="Kelola & Tetapkan Target Siswa / Kelas per Term"
+              >
+                <Target className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <span>Atur Target Term</span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-[#D4AF37]" />
+              </button>
+            </div>
           </div>
 
-          {/* Interactive Filters: Jenjang, Kelas, and Metrik */}
-          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-            {/* Filter Jenjang Pills */}
-            <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => {
-                  setTargetJenjangFilter('all');
-                  setTargetClassFilter('all');
-                }}
-                className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
-                  targetJenjangFilter === 'all'
-                    ? 'bg-[#1E293B] text-white shadow-2xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                }`}
-              >
-                Semua Jenjang
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTargetJenjangFilter('7');
-                  setTargetClassFilter('all');
-                }}
-                className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
-                  targetJenjangFilter === '7'
-                    ? 'bg-[#1E293B] text-white shadow-2xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                }`}
-              >
-                Kelas 7
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTargetJenjangFilter('8');
-                  setTargetClassFilter('all');
-                }}
-                className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
-                  targetJenjangFilter === '8'
-                    ? 'bg-[#1E293B] text-white shadow-2xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                }`}
-              >
-                Kelas 8
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTargetJenjangFilter('9');
-                  setTargetClassFilter('all');
-                }}
-                className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
-                  targetJenjangFilter === '9'
-                    ? 'bg-[#1E293B] text-white shadow-2xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                }`}
-              >
-                Kelas 9
-              </button>
+          {/* Row 2: Term Selector Bar (3 Bulan) + Filter Jenjang + Filter Kelas + Filter Metrik */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            {/* Pilihan Periode Term (3 Bulan) */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold text-slate-600 flex items-center gap-1 mr-1">
+                <Calendar className="w-3.5 h-3.5 text-[#8C7015]" />
+                Periode Target:
+              </span>
+              <div className="inline-flex p-1 bg-amber-50/80 rounded-xl border border-amber-200/90 text-xs font-semibold">
+                {(['Term 1', 'Term 2', 'Term 3', 'Term 4', 'all'] as const).map((tKey) => {
+                  const isAct = selectedTargetTerm === tKey;
+                  const label = tKey === 'all' 
+                    ? 'Kumulatif 1 Thn' 
+                    : `${tKey} (3 Bln)`;
+                  return (
+                    <button
+                      key={tKey}
+                      type="button"
+                      onClick={() => setSelectedTargetTerm(tKey)}
+                      className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition cursor-pointer text-xs ${
+                        isAct
+                          ? 'bg-[#1E293B] text-white shadow-2xs font-extrabold'
+                          : 'text-[#8C7015] hover:text-slate-950 hover:bg-amber-100/80 font-bold'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            {/* Filter Kelas Dropdown */}
-            <div className="relative">
-              <select
-                value={targetClassFilter}
-                onChange={(e) => setTargetClassFilter(e.target.value)}
-                className="bg-slate-50 border border-slate-300 text-slate-800 text-xs font-bold rounded-xl px-3 py-2 pr-7 focus:ring-2 focus:ring-amber-500 focus:outline-none cursor-pointer"
-              >
-                <option value="all">
-                  {targetJenjangFilter === 'all' ? 'Semua Kelas Rombel' : `Semua Kelas ${targetJenjangFilter}`}
-                </option>
-                {availableClassesForJenjang.map((cls) => (
-                  <option key={cls.id} value={cls.id}>
-                    Kelas {cls.name}
+            {/* Interactive Filters: Jenjang, Kelas, and Metrik */}
+            <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+              {/* Filter Jenjang Pills */}
+              <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTargetJenjangFilter('all');
+                    setTargetClassFilter('all');
+                  }}
+                  className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                    targetJenjangFilter === 'all'
+                      ? 'bg-[#1E293B] text-white shadow-2xs font-bold'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                  }`}
+                >
+                  Semua Jenjang
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTargetJenjangFilter('7');
+                    setTargetClassFilter('all');
+                  }}
+                  className={`px-2 py-1.5 rounded-lg transition cursor-pointer ${
+                    targetJenjangFilter === '7'
+                      ? 'bg-[#1E293B] text-white shadow-2xs font-bold'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                  }`}
+                >
+                  Kelas 7
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTargetJenjangFilter('8');
+                    setTargetClassFilter('all');
+                  }}
+                  className={`px-2 py-1.5 rounded-lg transition cursor-pointer ${
+                    targetJenjangFilter === '8'
+                      ? 'bg-[#1E293B] text-white shadow-2xs font-bold'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                  }`}
+                >
+                  Kelas 8
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTargetJenjangFilter('9');
+                    setTargetClassFilter('all');
+                  }}
+                  className={`px-2 py-1.5 rounded-lg transition cursor-pointer ${
+                    targetJenjangFilter === '9'
+                      ? 'bg-[#1E293B] text-white shadow-2xs font-bold'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                  }`}
+                >
+                  Kelas 9
+                </button>
+              </div>
+
+              {/* Filter Kelas Dropdown */}
+              <div className="relative">
+                <select
+                  value={targetClassFilter}
+                  onChange={(e) => setTargetClassFilter(e.target.value)}
+                  className="bg-slate-50 border border-slate-300 text-slate-800 text-xs font-bold rounded-xl px-2.5 py-1.5 pr-7 focus:ring-2 focus:ring-amber-500 focus:outline-none cursor-pointer"
+                >
+                  <option value="all">
+                    {targetJenjangFilter === 'all' ? 'Semua Kelas Rombel' : `Semua Kelas ${targetJenjangFilter}`}
                   </option>
-                ))}
-              </select>
-            </div>
+                  {availableClassesForJenjang.map((cls) => (
+                    <option key={cls.id} value={cls.id}>
+                      Kelas {cls.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            {/* Filter Metrik */}
-            <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => setTargetMetricType('both')}
-                className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
-                  targetMetricType === 'both'
-                    ? 'bg-amber-500 text-slate-950 font-bold shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-                title="Tampilkan perbandingan Tahfizh & Ummi"
-              >
-                Tahfizh & Ummi
-              </button>
-              <button
-                type="button"
-                onClick={() => setTargetMetricType('tahfizh')}
-                className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
-                  targetMetricType === 'tahfizh'
-                    ? 'bg-amber-500 text-slate-950 font-bold shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-                title="Hanya target Tahfizh Qur'an"
-              >
-                Tahfizh Saja
-              </button>
-              <button
-                type="button"
-                onClick={() => setTargetMetricType('ummi')}
-                className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
-                  targetMetricType === 'ummi'
-                    ? 'bg-amber-500 text-slate-950 font-bold shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-                title="Hanya target Metode Ummi"
-              >
-                Ummi Saja
-              </button>
+              {/* Filter Metrik */}
+              <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setTargetMetricType('both')}
+                  className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
+                    targetMetricType === 'both'
+                      ? 'bg-amber-500 text-slate-950 font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="Tampilkan perbandingan Tahfizh & Ummi"
+                >
+                  Tahfizh & Ummi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTargetMetricType('tahfizh')}
+                  className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
+                    targetMetricType === 'tahfizh'
+                      ? 'bg-amber-500 text-slate-950 font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="Hanya target Tahfizh Qur'an"
+                >
+                  Tahfizh
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTargetMetricType('ummi')}
+                  className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
+                    targetMetricType === 'ummi'
+                      ? 'bg-amber-500 text-slate-950 font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="Hanya target Metode Ummi"
+                >
+                  Ummi
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Contextual Term Banner */}
+          <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-extrabold text-[#8C7015] bg-amber-100/80 px-2 py-0.5 rounded border border-amber-300/60 text-[11px]">
+                  📌 Acuan Target {targetScopeMetrics.termLabel}
+                </span>
+                <span className="font-bold text-slate-800">
+                  {selectedTargetTerm === 'Term 1'
+                    ? 'Triwulan 1: Juli - September 2026'
+                    : selectedTargetTerm === 'Term 2'
+                    ? 'Triwulan 2: Oktober - Desember 2026'
+                    : selectedTargetTerm === 'Term 3'
+                    ? 'Triwulan 3: Januari - Maret 2027'
+                    : selectedTargetTerm === 'Term 4'
+                    ? 'Triwulan 4: April - Juni 2027'
+                    : 'Target Kumulatif 1 Tahun (12 Bulan)'}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 leading-relaxed">
+                {selectedTargetTerm === 'Term 1'
+                  ? 'Standar Hafalan: Reguler 0.5 Juz / Unggulan 1.0 Juz (Kls 7B-7E: Al-Kautsar : 3) • Target Ummi Kls 7: Tuntas Jilid 1 (Hal 40)'
+                  : selectedTargetTerm === 'Term 2'
+                  ? 'Standar Hafalan: Reguler 1.0 Juz / Unggulan 2.0 Juz (Kumulatif Akhir Sem. Ganjil) • Target Ummi Kls 7: Tuntas Jilid 2 (Hal 40)'
+                  : selectedTargetTerm === 'Term 3'
+                  ? 'Standar Hafalan: Reguler 1.5 Juz / Unggulan 3.0 Juz (Awal Sem. Genap) • Target Ummi Kls 7: Tuntas Jilid 3 (Hal 40)'
+                  : selectedTargetTerm === 'Term 4'
+                  ? 'Standar Hafalan: Reguler 2.0 Juz / Unggulan 4.0 Juz (Tuntas 1 Tahun) • Target Ummi Kls 7: Al-Qur\'an & Munaqosyah'
+                  : 'Standar Hafalan: 2.0 - 6.0 Juz Al-Qur\'an • Target Ummi: Penuntasan Munaqosyah & Khotmil Qur\'an'}
+              </p>
+            </div>
+            <div className="text-[11px] text-slate-500 font-medium shrink-0 text-right">
+              Batas Evaluasi:{' '}
+              <strong className="text-slate-800">
+                {selectedTargetTerm === 'Term 1'
+                  ? '30 Sep 2026'
+                  : selectedTargetTerm === 'Term 2'
+                  ? '31 Des 2026'
+                  : selectedTargetTerm === 'Term 3'
+                  ? '31 Mar 2027'
+                  : '30 Jun 2027'}
+              </strong>
             </div>
           </div>
         </div>
@@ -940,18 +1138,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           <div className="bg-amber-50/60 p-3 rounded-xl border border-amber-200">
-            <span className="text-[10px] uppercase font-bold text-[#8C7015] block">Rata-rata Capaian Tahfizh</span>
+            <span className="text-[10px] uppercase font-bold text-[#8C7015] block">
+              Capaian Tahfizh ({targetScopeMetrics.termLabel})
+            </span>
             <div className="flex items-baseline gap-1.5">
               <span className="text-xl font-black text-slate-900">{targetScopeMetrics.avgTahfizhPct}%</span>
               <span className="text-[11px] font-bold text-[#8C7015]">
                 ({targetScopeMetrics.totalAchievedJuz}/{targetScopeMetrics.totalTargetJuz} Juz)
               </span>
             </div>
-            <span className="text-[10px] text-slate-500 block mt-0.5">Target semester berjalan</span>
+            <span className="text-[10px] text-slate-500 block mt-0.5">
+              Target {targetScopeMetrics.termLabel}
+            </span>
           </div>
 
           <div className="bg-blue-50/60 p-3 rounded-xl border border-blue-200">
-            <span className="text-[10px] uppercase font-bold text-blue-700 block">Capaian Metode Ummi</span>
+            <span className="text-[10px] uppercase font-bold text-blue-700 block">
+              Capaian Ummi ({targetScopeMetrics.termLabel})
+            </span>
             <div className="flex items-baseline gap-1.5">
               <span className="text-xl font-black text-slate-900">
                 {targetJenjangFilter === '8' || targetJenjangFilter === '9' ? '-' : `${targetScopeMetrics.avgUmmiPct ?? 78}%`}
@@ -970,7 +1174,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           <div className="bg-emerald-50/60 p-3 rounded-xl border border-emerald-200">
-            <span className="text-[10px] uppercase font-bold text-emerald-800 block">Ketuntasan Target</span>
+            <span className="text-[10px] uppercase font-bold text-emerald-800 block">
+              Ketuntasan ({targetScopeMetrics.termLabel})
+            </span>
             <div className="flex items-baseline gap-1.5">
               <span className="text-xl font-black text-emerald-800">{targetScopeMetrics.tuntasRatioPct}%</span>
               <span className="text-[10px] font-bold text-slate-600">
@@ -1041,13 +1247,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     if (active && payload && payload.length) {
                       const data = payload[0].payload;
                       return (
-                        <div className="bg-[#1E293B] text-white p-3 rounded-xl shadow-lg border border-slate-700 text-xs space-y-1.5 min-w-[190px]">
-                          <p className="font-extrabold text-[#D4AF37] border-b border-slate-700 pb-1">
-                            {data.fullName || label}
-                          </p>
+                        <div className="bg-[#1E293B] text-white p-3 rounded-xl shadow-xl border border-slate-700 text-xs space-y-1.5 min-w-[210px] backdrop-blur-md">
+                          <div className="flex items-center justify-between gap-2 border-b border-slate-700 pb-1.5">
+                            <p className="font-extrabold text-[#D4AF37] truncate">
+                              {data.fullName || label}
+                            </p>
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 shrink-0">
+                              {data.termName || 'Term Target'}
+                            </span>
+                          </div>
                           <div className="flex justify-between items-center gap-3">
                             <span className="text-slate-300">Capaian Tahfizh:</span>
-                            <span className="font-bold text-amber-300">{data.tahfizhPct}%</span>
+                            <span className="font-black text-amber-300">{data.tahfizhPct}%</span>
                           </div>
                           {!data.isGrade89 && (
                             <div className="flex justify-between items-center gap-3">
@@ -1055,19 +1266,39 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               <span className="font-bold text-blue-300">{data.ummiPct}%</span>
                             </div>
                           )}
+                          {data.targetText && (
+                            <div className="flex justify-between items-center gap-3 text-[11px] text-slate-300 pt-1 border-t border-slate-700/80">
+                              <span className="text-slate-400">Target Tahfizh:</span>
+                              <span className="font-semibold text-white">{data.targetText}</span>
+                            </div>
+                          )}
+                          {data.targetUmmiText && !data.isGrade89 && (
+                            <div className="flex justify-between items-center gap-3 text-[11px] text-slate-300">
+                              <span className="text-slate-400">Target Ummi:</span>
+                              <span className="font-semibold text-sky-300">{data.targetUmmiText}</span>
+                            </div>
+                          )}
+                          {data.capaianJuz !== undefined && (
+                            <div className="flex justify-between items-center gap-3 text-[11px] text-slate-300">
+                              <span className="text-slate-400">Hafalan Saat Ini:</span>
+                              <span className="font-semibold text-emerald-400">{data.capaianJuz} Juz</span>
+                            </div>
+                          )}
+                          {data.tuntas !== undefined && (
+                            <div className="flex justify-between items-center gap-3 text-[10px] pt-1 border-t border-slate-700/80">
+                              <span className="text-slate-400">Status Term:</span>
+                              <span className={`font-bold px-1.5 py-0.2 rounded ${
+                                data.tuntas ? 'bg-emerald-950 text-emerald-400 border border-emerald-700/50' : 'bg-rose-950 text-rose-300 border border-rose-700/50'
+                              }`}>
+                                {data.tuntas ? 'Tuntas Target' : 'Belum Tuntas'}
+                              </span>
+                            </div>
+                          )}
                           {data.totalSantri !== undefined && (
                             <div className="flex justify-between items-center gap-3 text-[11px] text-slate-400 pt-1 border-t border-slate-700">
                               <span>Santri Tuntas:</span>
                               <span className="font-semibold text-emerald-400">
                                 {data.santriTuntas} dari {data.totalSantri} Santri
-                              </span>
-                            </div>
-                          )}
-                          {data.targetJuz !== undefined && (
-                            <div className="flex justify-between items-center gap-3 text-[11px] text-slate-400 pt-1 border-t border-slate-700">
-                              <span>Juz Hafal / Target:</span>
-                              <span className="font-semibold text-white">
-                                {data.capaianJuz} / {data.targetJuz} Juz
                               </span>
                             </div>
                           )}

@@ -22,6 +22,11 @@ import { Student, Teacher, ClassItem, MemorizationRecord, UmmiRecord, AppSetting
 import { StudentRaportCard } from './StudentRaportCard';
 import { AvatarBadge } from './AvatarBadge';
 import { isGrade8or9Student } from '../utils/gradeHelper';
+import {
+  isUmmiAlQuranLevel,
+  getStudentUmmiSurahAyah,
+  getUmmiRecordCapaianShort
+} from '../utils/ummiHelper';
 import { 
   TERM_DEFINITIONS, 
   getStudentStandardTermTarget, 
@@ -257,7 +262,11 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
                     <span>Metode Ummi</span>
                   </div>
                   <p className="text-base sm:text-lg font-bold text-emerald-800">{student.currentUmmiJilid}</p>
-                  <p className="text-[10px] text-slate-500 mt-0.5">Halaman {student.currentUmmiPage}</p>
+                  <p className="text-[10px] text-slate-500 mt-0.5">
+                    {isUmmiAlQuranLevel(student.currentUmmiJilid)
+                      ? `Tilawah: ${getStudentUmmiSurahAyah(student, studentUmmiRecords[0])}`
+                      : `Halaman ${student.currentUmmiPage}`}
+                  </p>
                 </div>
 
                 <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
@@ -404,7 +413,9 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
                 {studentUmmiRecords.slice(0, 4).map((u) => (
                   <div key={u.id} className="py-3 space-y-1 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold text-emerald-800">{u.jilid} — Halaman {u.page}</span>
+                      <span className="font-semibold text-emerald-800">
+                        {u.jilid} — {isUmmiAlQuranLevel(u.jilid) ? getUmmiRecordCapaianShort(u) : `Halaman ${u.page}`}
+                      </span>
                       <span className="text-[11px] text-slate-400">{u.date}</span>
                     </div>
                     <p className="text-slate-700 text-[11px] italic bg-slate-50 p-2 rounded-lg border border-slate-200">

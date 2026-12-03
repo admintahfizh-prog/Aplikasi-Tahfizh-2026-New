@@ -33,6 +33,7 @@ import {
 import { storageService } from '../services/storageService';
 import { AvatarBadge } from './AvatarBadge';
 import { isGrade8or9Student } from '../utils/gradeHelper';
+import { getStudentUmmiFullCapaian } from '../utils/ummiHelper';
 import { getStudentHalaqahInfo, resolveCurrentTeacher } from '../utils/halaqahHelper';
 import {
   buildStudentAttendanceQrPayload,
@@ -1068,8 +1069,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                             </span>
                           ) : (
                             <span className="font-bold text-slate-800 block">
-                              {identifiedStudent.currentUmmiJilid} (Hal.{' '}
-                              {identifiedStudent.currentUmmiPage})
+                              {getStudentUmmiFullCapaian(identifiedStudent)}
                             </span>
                           )}
                         </div>

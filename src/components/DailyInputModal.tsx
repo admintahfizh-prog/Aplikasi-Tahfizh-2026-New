@@ -48,6 +48,12 @@ import {
 } from '../data/quranData';
 import { UMMI_JILIDS, UMMI_SYLLABUS } from '../data/ummiData';
 import { isGrade7Class, isGrade8or9Student, isUmmiEnrolledStudent } from '../utils/gradeHelper';
+import {
+  isUmmiAlQuranLevel,
+  formatUmmiTilawahRange,
+  getStudentUmmiShortCapaian,
+  parseTilawahRangeToSurahAyah
+} from '../utils/ummiHelper';
 import { 
   GRADE_CONVERSION_TABLE, 
   getGradeFromScore, 
@@ -143,6 +149,11 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
   // Ummi Form State
   const [ummiJilid, setUmmiJilid] = useState<string>('Jilid 1');
   const [ummiPage, setUmmiPage] = useState<number>(1);
+  // Khusus tingkat Al-Qur'an: Tilawah Surat & Ayat (bukan halaman)
+  const [ummiStartSurahNumber, setUmmiStartSurahNumber] = useState<number>(2);
+  const [ummiEndSurahNumber, setUmmiEndSurahNumber] = useState<number>(2);
+  const [ummiStartAyah, setUmmiStartAyah] = useState<number>(1);
+  const [ummiEndAyah, setUmmiEndAyah] = useState<number>(15);
   const [ummiMaterial, setUmmiMaterial] = useState<string>('Huruf Tunggal & Sambung Fathah (A - Ba)');
   const [ummiStatus, setUmmiStatus] = useState<UmmiStatus>('Lulus');
   const [ummiScore, setUmmiScore] = useState<number>(88);
@@ -197,7 +208,21 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
       setSelectedStudentId(std ? std.id : editUmmiRecord.studentId);
       setRecordDate(editUmmiRecord.date);
       setUmmiJilid(editUmmiRecord.jilid);
-      setUmmiPage(editUmmiRecord.page);
+      setUmmiPage(editUmmiRecord.page || 1);
+      if (isUmmiAlQuranLevel(editUmmiRecord.jilid)) {
+        if (editUmmiRecord.surahNumber && editUmmiRecord.startAyah) {
+          setUmmiStartSurahNumber(editUmmiRecord.surahNumber);
+          setUmmiEndSurahNumber(editUmmiRecord.endSurahNumber || editUmmiRecord.surahNumber);
+          setUmmiStartAyah(editUmmiRecord.startAyah);
+          setUmmiEndAyah(editUmmiRecord.endAyah || editUmmiRecord.startAyah);
+        } else {
+          const parsed = parseTilawahRangeToSurahAyah(editUmmiRecord.tilawahRange || editUmmiRecord.materialName);
+          setUmmiStartSurahNumber(parsed.startSurahNumber);
+          setUmmiEndSurahNumber(parsed.endSurahNumber);
+          setUmmiStartAyah(parsed.startAyah);
+          setUmmiEndAyah(parsed.endAyah);
+        }
+      }
       setUmmiMaterial(editUmmiRecord.materialName);
       setUmmiScore(editUmmiRecord.score);
       setUmmiStatus(editUmmiRecord.status);
@@ -216,6 +241,16 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
           setSelectedClassId(std.classId);
           if (std.currentUmmiJilid && std.currentUmmiJilid !== '-') {
             setUmmiJilid(std.currentUmmiJilid);
+            if (isUmmiAlQuranLevel(std.currentUmmiJilid)) {
+              const parsed = parseTilawahRangeToSurahAyah(std.currentUmmiSurahAyah);
+              setUmmiStartSurahNumber(parsed.startSurahNumber);
+              setUmmiEndSurahNumber(parsed.endSurahNumber);
+              setUmmiStartAyah(parsed.startAyah);
+              setUmmiEndAyah(parsed.endAyah);
+              if (std.currentUmmiSurahAyah) {
+                setUmmiMaterial(`Tilawah Al-Qur'an: ${std.currentUmmiSurahAyah}`);
+              }
+            }
           }
           if (std.currentUmmiPage) {
             setUmmiPage(std.currentUmmiPage);
@@ -276,6 +311,14 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
           setSelectedClassId(firstGrade7Student.classId);
           if (firstGrade7Student.currentUmmiJilid && firstGrade7Student.currentUmmiJilid !== '-') {
             setUmmiJilid(firstGrade7Student.currentUmmiJilid);
+            if (isUmmiAlQuranLevel(firstGrade7Student.currentUmmiJilid)) {
+              const parsed = parseTilawahRangeToSurahAyah(firstGrade7Student.currentUmmiSurahAyah);
+              setUmmiStartSurahNumber(parsed.startSurahNumber);
+              setUmmiEndSurahNumber(parsed.endSurahNumber);
+              setUmmiStartAyah(parsed.startAyah);
+              setUmmiEndAyah(parsed.endAyah);
+              setUmmiMaterial(`Tilawah Al-Qur'an: ${firstGrade7Student.currentUmmiSurahAyah || 'Al-Fatihah : 1-7'}`);
+            }
           }
           if (firstGrade7Student.currentUmmiPage) {
             setUmmiPage(firstGrade7Student.currentUmmiPage);
@@ -490,7 +533,18 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
         setValidationError('Santri Kelas 8 & 9 tidak mengikuti pembelajaran UMMI pada tahun ajaran ini. Silakan pilih santri Kelas 7 atau gunakan tab Hafalan Al-Qur\'an.');
         return;
       }
-      if (ummiPage < 1) {
+      if (isUmmiAlQuranLevel(ummiJilid)) {
+        const tilawahValidation = validateMultiSurahRange(
+          ummiStartSurahNumber,
+          ummiStartAyah,
+          ummiEndSurahNumber,
+          ummiEndAyah
+        );
+        if (!tilawahValidation.valid) {
+          setValidationError(tilawahValidation.error || 'Rentang surat dan ayat tilawah Al-Qur\'an tidak valid.');
+          return;
+        }
+      } else if (ummiPage < 1) {
         setValidationError('Halaman jilid Ummi minimal adalah halaman 1.');
         return;
       }
@@ -503,6 +557,17 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
     // Open Verification Modal
     setShowVerificationModal(true);
   };
+
+  // Helper computed for Ummi Al-Qur'an Tilawah
+  const ummiStartSurahObj = SURAH_LIST.find(s => s.number === ummiStartSurahNumber) || SURAH_LIST[1];
+  const ummiEndSurahObj = SURAH_LIST.find(s => s.number === ummiEndSurahNumber) || ummiStartSurahObj;
+  const ummiIsAlQuran = isUmmiAlQuranLevel(ummiJilid);
+  const ummiTilawahRangeText = formatUmmiTilawahRange(
+    ummiStartSurahObj.name,
+    ummiStartAyah,
+    ummiEndSurahObj.name,
+    ummiEndAyah
+  );
 
   // Step 2: Confirmed Save
   const handleConfirmSave = (continueToNextStudent: boolean = false) => {
@@ -560,13 +625,34 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
         if (onSaveMemorization) onSaveMemorization(newRecord);
       }
     } else {
+      const tilawahFields = ummiIsAlQuran
+        ? {
+            surahNumber: ummiStartSurahObj.number,
+            surahName: ummiStartSurahObj.name,
+            startAyah: Number(ummiStartAyah),
+            endSurahNumber: ummiEndSurahObj.number,
+            endSurahName: ummiEndSurahObj.name,
+            endAyah: Number(ummiEndAyah),
+            tilawahRange: ummiTilawahRangeText
+          }
+        : {
+            surahNumber: undefined,
+            surahName: undefined,
+            startAyah: undefined,
+            endSurahNumber: undefined,
+            endSurahName: undefined,
+            endAyah: undefined,
+            tilawahRange: undefined
+          };
+
       if (editUmmiRecord) {
         const updatedUmmiRecord: UmmiRecord = {
           ...editUmmiRecord,
           studentId: selectedStudent.id,
           date: recordDate,
           jilid: ummiJilid,
-          page: Number(ummiPage),
+          page: ummiIsAlQuran ? (ummiPage || 1) : Number(ummiPage),
+          ...tilawahFields,
           materialName: ummiMaterial.trim(),
           score: Number(ummiScore),
           status: ummiStatus,
@@ -582,7 +668,8 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
           teacherId: teacherId,
           date: recordDate,
           jilid: ummiJilid,
-          page: Number(ummiPage),
+          page: ummiIsAlQuran ? (ummiPage || 1) : Number(ummiPage),
+          ...tilawahFields,
           materialName: ummiMaterial.trim(),
           score: Number(ummiScore),
           status: ummiStatus,
@@ -625,9 +712,18 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
 
         if (nextStudent.currentUmmiJilid && nextStudent.currentUmmiJilid !== '-') {
           setUmmiJilid(nextStudent.currentUmmiJilid);
-          const nextPage = (nextStudent.currentUmmiPage || 0) + 1;
-          setUmmiPage(nextPage);
-          setUmmiMaterial(`${nextStudent.currentUmmiJilid} Hal. ${nextPage}`);
+          if (isUmmiAlQuranLevel(nextStudent.currentUmmiJilid)) {
+            const parsed = parseTilawahRangeToSurahAyah(nextStudent.currentUmmiSurahAyah);
+            setUmmiStartSurahNumber(parsed.startSurahNumber);
+            setUmmiEndSurahNumber(parsed.endSurahNumber);
+            setUmmiStartAyah(parsed.startAyah);
+            setUmmiEndAyah(parsed.endAyah);
+            setUmmiMaterial(`Tilawah Al-Qur'an: ${nextStudent.currentUmmiSurahAyah || formatUmmiTilawahRange(SURAH_LIST.find(s => s.number === parsed.startSurahNumber)?.name, parsed.startAyah, SURAH_LIST.find(s => s.number === parsed.endSurahNumber)?.name, parsed.endAyah)}`);
+          } else {
+            const nextPage = (nextStudent.currentUmmiPage || 0) + 1;
+            setUmmiPage(nextPage);
+            setUmmiMaterial(`${nextStudent.currentUmmiJilid} Hal. ${nextPage}`);
+          }
         } else {
           setUmmiPage(1);
           setUmmiMaterial('');
@@ -805,6 +901,16 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
                     setSelectedStudentId(scannedStd.id);
                     if (scannedStd.currentUmmiJilid && scannedStd.currentUmmiJilid !== '-') {
                       setUmmiJilid(scannedStd.currentUmmiJilid);
+                      if (isUmmiAlQuranLevel(scannedStd.currentUmmiJilid)) {
+                        const parsed = parseTilawahRangeToSurahAyah(scannedStd.currentUmmiSurahAyah);
+                        setUmmiStartSurahNumber(parsed.startSurahNumber);
+                        setUmmiEndSurahNumber(parsed.endSurahNumber);
+                        setUmmiStartAyah(parsed.startAyah);
+                        setUmmiEndAyah(parsed.endAyah);
+                        if (scannedStd.currentUmmiSurahAyah) {
+                          setUmmiMaterial(`Tilawah Al-Qur'an: ${scannedStd.currentUmmiSurahAyah}`);
+                        }
+                      }
                     }
                     if (scannedStd.currentUmmiPage) {
                       setUmmiPage(scannedStd.currentUmmiPage);
@@ -873,7 +979,19 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
                   onChange={(e) => {
                     setSelectedStudentId(e.target.value);
                     const std = students.find(s => s.id === e.target.value);
-                    if (std?.currentUmmiJilid && std.currentUmmiJilid !== '-') setUmmiJilid(std.currentUmmiJilid);
+                    if (std?.currentUmmiJilid && std.currentUmmiJilid !== '-') {
+                      setUmmiJilid(std.currentUmmiJilid);
+                      if (isUmmiAlQuranLevel(std.currentUmmiJilid)) {
+                        const parsed = parseTilawahRangeToSurahAyah(std.currentUmmiSurahAyah);
+                        setUmmiStartSurahNumber(parsed.startSurahNumber);
+                        setUmmiEndSurahNumber(parsed.endSurahNumber);
+                        setUmmiStartAyah(parsed.startAyah);
+                        setUmmiEndAyah(parsed.endAyah);
+                        if (std.currentUmmiSurahAyah) {
+                          setUmmiMaterial(`Tilawah Al-Qur'an: ${std.currentUmmiSurahAyah}`);
+                        }
+                      }
+                    }
                     if (std?.currentUmmiPage) setUmmiPage(std.currentUmmiPage);
                   }}
                   className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-[#D4AF37] focus:outline-none"
@@ -924,7 +1042,9 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
                     Ummi: {isGrade8or9Student(selectedStudent, classes) ? (
                       <span className="text-slate-400 italic">Tidak Masuk Jilid Ummi</span>
                     ) : (
-                      <strong className="text-slate-800">{selectedStudent.currentUmmiJilid} Hal. {selectedStudent.currentUmmiPage}</strong>
+                      <strong className="text-slate-800">
+                        {selectedStudent.currentUmmiJilid} {isUmmiAlQuranLevel(selectedStudent.currentUmmiJilid) ? `— ${getStudentUmmiShortCapaian(selectedStudent)}` : `Hal. ${selectedStudent.currentUmmiPage}`}
+                      </strong>
                     )}
                   </span>
                 </div>
@@ -1451,7 +1571,19 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
                   <label className="block text-xs font-bold text-slate-800 mb-1">Jilid Metode Ummi</label>
                   <select
                     value={ummiJilid}
-                    onChange={(e) => setUmmiJilid(e.target.value)}
+                    onChange={(e) => {
+                      const nextJ = e.target.value;
+                      setUmmiJilid(nextJ);
+                      if (isUmmiAlQuranLevel(nextJ)) {
+                        const rangeTxt = formatUmmiTilawahRange(
+                          ummiStartSurahObj.name,
+                          ummiStartAyah,
+                          ummiEndSurahObj.name,
+                          ummiEndAyah
+                        );
+                        setUmmiMaterial(`Tilawah Al-Qur'an: ${rangeTxt}`);
+                      }
+                    }}
                     className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-bold text-slate-900 focus:ring-2 focus:ring-[#D4AF37] focus:outline-none"
                   >
                     {UMMI_JILIDS.map((j) => (
@@ -1460,18 +1592,27 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
                   </select>
                 </div>
 
-                {/* Page */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-800 mb-1">Halaman</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={604}
-                    value={ummiPage}
-                    onChange={(e) => setUmmiPage(Number(e.target.value))}
-                    className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-bold text-slate-900"
-                  />
-                </div>
+                {/* Capaian: Jika Al-Qur'an tampilkan Surat & Ayat (Tilawah), selainnya tampilkan Halaman */}
+                {ummiIsAlQuran ? (
+                  <div className="sm:col-span-1 flex items-center">
+                    <div className="w-full px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs">
+                      <span className="text-[10px] font-bold text-emerald-700 uppercase block">Capaian Tilawah:</span>
+                      <span className="font-extrabold text-emerald-950 truncate block">{ummiTilawahRangeText}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-800 mb-1">Halaman</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={604}
+                      value={ummiPage}
+                      onChange={(e) => setUmmiPage(Number(e.target.value))}
+                      className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-bold text-slate-900"
+                    />
+                  </div>
+                )}
 
                 {/* Status */}
                 <div>
@@ -1481,7 +1622,7 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
                     onChange={(e) => setUmmiStatus(e.target.value as UmmiStatus)}
                     className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-bold text-slate-900 focus:ring-2 focus:ring-[#D4AF37] focus:outline-none"
                   >
-                    <option value="Lulus">Lulus (Lanjut Halaman)</option>
+                    <option value="Lulus">{ummiIsAlQuran ? 'Lulus (Lanjut Ayat/Surat)' : 'Lulus (Lanjut Halaman)'}</option>
                     <option value="Lancar">Lancar</option>
                     <option value="Sedang Dipelajari">Sedang Dipelajari</option>
                     <option value="Perlu Mengulang">Perlu Mengulang</option>
@@ -1489,6 +1630,144 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
                   </select>
                 </div>
               </div>
+
+              {/* Khusus Tingkat Al-Qur'an: Form Pilih Surat & Ayat Tilawah */}
+              {ummiIsAlQuran && (
+                <div className="bg-emerald-50/60 p-4 rounded-xl border border-emerald-200 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                      <BookOpen className="w-4 h-4 text-emerald-700" />
+                      Capaian Surat & Ayat yang Dibaca (Tilawah Al-Qur&apos;an)
+                    </span>
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUmmiEndSurahNumber(ummiStartSurahNumber);
+                          const nextEnd = Math.min(ummiStartSurahObj.totalAyahs, ummiStartAyah + 14);
+                          setUmmiEndAyah(nextEnd);
+                          const txt = formatUmmiTilawahRange(ummiStartSurahObj.name, ummiStartAyah, ummiStartSurahObj.name, nextEnd);
+                          setUmmiMaterial(`Tilawah Al-Qur'an: ${txt}`);
+                        }}
+                        className="px-2 py-0.5 rounded bg-white hover:bg-emerald-100 text-emerald-900 font-semibold border border-emerald-200 transition cursor-pointer"
+                      >
+                        +15 Ayat
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUmmiEndSurahNumber(ummiStartSurahNumber);
+                          setUmmiStartAyah(1);
+                          setUmmiEndAyah(ummiStartSurahObj.totalAyahs);
+                          const txt = formatUmmiTilawahRange(ummiStartSurahObj.name, 1, ummiStartSurahObj.name, ummiStartSurahObj.totalAyahs);
+                          setUmmiMaterial(`Tilawah Al-Qur'an: ${txt}`);
+                        }}
+                        className="px-2 py-0.5 rounded bg-white hover:bg-emerald-100 text-emerald-900 font-semibold border border-emerald-200 transition cursor-pointer"
+                      >
+                        1 Surat Penuh
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {/* Surat & Ayat Mulai */}
+                    <div className="bg-white p-3 rounded-lg border border-emerald-200/80 space-y-2">
+                      <span className="text-[10px] font-bold text-emerald-800 uppercase block">Dari Surat & Ayat:</span>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="col-span-2">
+                          <select
+                            value={ummiStartSurahNumber}
+                            onChange={(e) => {
+                              const num = Number(e.target.value);
+                              const sur = SURAH_LIST.find(s => s.number === num) || SURAH_LIST[0];
+                              setUmmiStartSurahNumber(num);
+                              setUmmiStartAyah(1);
+                              let targetEndSurahNum = ummiEndSurahNumber;
+                              let targetEndAyah = ummiEndAyah;
+                              if (ummiEndSurahNumber === ummiStartSurahNumber || ummiEndSurahNumber < num) {
+                                targetEndSurahNum = num;
+                                targetEndAyah = Math.min(sur.totalAyahs, 15);
+                                setUmmiEndSurahNumber(num);
+                                setUmmiEndAyah(targetEndAyah);
+                              }
+                              const eSur = SURAH_LIST.find(s => s.number === targetEndSurahNum) || sur;
+                              setUmmiMaterial(`Tilawah Al-Qur'an: ${formatUmmiTilawahRange(sur.name, 1, eSur.name, targetEndAyah)}`);
+                            }}
+                            className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                          >
+                            {SURAH_LIST.map(s => (
+                              <option key={s.number} value={s.number}>
+                                {s.number}. {s.name} ({s.totalAyahs} Ayat)
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <input
+                            type="number"
+                            min={1}
+                            max={ummiStartSurahObj.totalAyahs}
+                            value={ummiStartAyah}
+                            onChange={(e) => {
+                              const val = Math.max(1, Math.min(ummiStartSurahObj.totalAyahs, Number(e.target.value) || 1));
+                              setUmmiStartAyah(val);
+                              const nextEnd = ummiStartSurahNumber === ummiEndSurahNumber && ummiEndAyah < val ? val : ummiEndAyah;
+                              if (nextEnd !== ummiEndAyah) setUmmiEndAyah(nextEnd);
+                              setUmmiMaterial(`Tilawah Al-Qur'an: ${formatUmmiTilawahRange(ummiStartSurahObj.name, val, ummiEndSurahObj.name, nextEnd)}`);
+                            }}
+                            placeholder="Ayat"
+                            className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-bold text-center text-slate-900"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Surat & Ayat Selesai */}
+                    <div className="bg-white p-3 rounded-lg border border-emerald-200/80 space-y-2">
+                      <span className="text-[10px] font-bold text-emerald-800 uppercase block">Sampai Surat & Ayat:</span>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="col-span-2">
+                          <select
+                            value={ummiEndSurahNumber}
+                            onChange={(e) => {
+                              const num = Number(e.target.value);
+                              const sur = SURAH_LIST.find(s => s.number === num) || ummiStartSurahObj;
+                              setUmmiEndSurahNumber(num);
+                              const nextAyah = num === ummiStartSurahNumber
+                                ? Math.min(sur.totalAyahs, Math.max(ummiStartAyah, ummiEndAyah))
+                                : Math.min(sur.totalAyahs, 10);
+                              setUmmiEndAyah(nextAyah);
+                              setUmmiMaterial(`Tilawah Al-Qur'an: ${formatUmmiTilawahRange(ummiStartSurahObj.name, ummiStartAyah, sur.name, nextAyah)}`);
+                            }}
+                            className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                          >
+                            {SURAH_LIST.filter(s => s.number >= ummiStartSurahNumber).map(s => (
+                              <option key={s.number} value={s.number}>
+                                {s.number}. {s.name} ({s.totalAyahs} Ayat)
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <input
+                            type="number"
+                            min={ummiStartSurahNumber === ummiEndSurahNumber ? ummiStartAyah : 1}
+                            max={ummiEndSurahObj.totalAyahs}
+                            value={ummiEndAyah}
+                            onChange={(e) => {
+                              const val = Math.max(1, Math.min(ummiEndSurahObj.totalAyahs, Number(e.target.value) || 1));
+                              setUmmiEndAyah(val);
+                              setUmmiMaterial(`Tilawah Al-Qur'an: ${formatUmmiTilawahRange(ummiStartSurahObj.name, ummiStartAyah, ummiEndSurahObj.name, val)}`);
+                            }}
+                            placeholder="Ayat"
+                            className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-bold text-center text-slate-900"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Material Input */}
               <div className="space-y-2">
@@ -2001,10 +2280,14 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
                 </>
               ) : (
                 <>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Halaman / Materi:</span>
-                    <span className="font-bold text-slate-900">
-                      Hal. {ummiPage} - {ummiMaterial}
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">
+                      {ummiIsAlQuran ? 'Tilawah (Surat & Ayat):' : 'Halaman / Materi:'}
+                    </span>
+                    <span className="font-bold text-slate-900 text-right">
+                      {ummiIsAlQuran
+                        ? `${ummiTilawahRangeText} — ${ummiMaterial}`
+                        : `Hal. ${ummiPage} - ${ummiMaterial}`}
                     </span>
                   </div>
                   <div className="flex justify-between">

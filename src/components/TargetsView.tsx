@@ -38,6 +38,7 @@ import {
   evaluateUmmiTerm
 } from '../data/targetTermData';
 import { isGrade7Class, isUmmiEnrolledStudent, isClass7Bto7E } from '../utils/gradeHelper';
+import { isUmmiAlQuranLevel, getStudentUmmiSurahAyah } from '../utils/ummiHelper';
 import { HalaqahFilterBar } from './HalaqahFilterBar';
 import { resolveCurrentTeacher, filterStudentsByHalaqah, groupStudentsByHalaqah, getStudentHalaqahInfo } from '../utils/halaqahHelper';
 
@@ -108,6 +109,7 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
     targetSuratAyat: string;
     targetUmmiJilid: string;
     targetUmmiPage: number;
+    targetUmmiSuratAyat: string;
     deadline: string;
     notes: string;
   }>({
@@ -119,6 +121,7 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
     targetSuratAyat: '',
     targetUmmiJilid: 'Jilid 1',
     targetUmmiPage: 40,
+    targetUmmiSuratAyat: 'Al-Baqarah : 1-141',
     deadline: '2026-09-30',
     notes: ''
   });
@@ -138,6 +141,7 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
     syncToRaport: boolean;
     targetUmmiJilid: string;
     targetUmmiPage: number;
+    targetUmmiSuratAyat: string;
     deadline: string;
     notes: string;
   }>({
@@ -149,6 +153,7 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
     syncToRaport: true,
     targetUmmiJilid: 'Jilid 1',
     targetUmmiPage: 40,
+    targetUmmiSuratAyat: 'Al-Baqarah : 1-141',
     deadline: '2026-09-30',
     notes: ''
   });
@@ -192,6 +197,7 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
       targetSuratAyat: existing?.targetSuratAyat ?? defaultSurat,
       targetUmmiJilid: existing?.targetUmmiJilid || stdStandard?.targetJilid || 'Jilid 1',
       targetUmmiPage: existing?.targetUmmiPage || stdStandard?.targetPage || 40,
+      targetUmmiSuratAyat: existing?.targetUmmiSuratAyat || stdStandard?.targetSuratAyat || 'Al-Baqarah : 1-141',
       deadline: existing?.deadline || stdStandard?.deadline || '2026-09-30',
       notes: existing?.notes || ''
     });
@@ -240,6 +246,8 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
       const currentJilid = std.currentUmmiJilid || 'Jilid 1';
       const currentPage = std.currentUmmiPage || 1;
       const evalRes = evaluateUmmiTerm(currentJilid, currentPage, targetFormData.targetUmmiJilid, targetFormData.targetUmmiPage);
+      const isTargetAlQuran = isUmmiAlQuranLevel(targetFormData.targetUmmiJilid);
+      const isCurAlQuran = isUmmiAlQuranLevel(currentJilid);
 
       const item: TargetProgress = {
         id: targetFormData.id || `tgt-ummi-${std.id}-${targetFormData.term.toLowerCase().replace(' ', '')}`,
@@ -252,8 +260,10 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
         targetJuz: 0,
         targetUmmiJilid: targetFormData.targetUmmiJilid,
         targetUmmiPage: Number(targetFormData.targetUmmiPage),
+        targetUmmiSuratAyat: isTargetAlQuran ? (targetFormData.targetUmmiSuratAyat || 'Al-Baqarah : 1-141') : undefined,
         achievedUmmiJilid: currentJilid,
         achievedUmmiPage: currentPage,
+        achievedUmmiSuratAyat: isCurAlQuran ? getStudentUmmiSurahAyah(std) : undefined,
         remainingJuz: 0,
         percentage: evalRes.percentage,
         status: evalRes.status,
@@ -324,6 +334,7 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
       const isOldAutoJilid3 = currentTermKey === 'Term 1' && curJilid === 'Jilid 3' && storedTarget?.targetUmmiJilid === 'Al-Qur\'an' && (storedTarget?.notes || '').startsWith('Target Term 1: Pemantapan tilawah');
       const tgtJilid = (isOldAutoJilid3 ? standard.targetJilid : storedTarget?.targetUmmiJilid) || standard.targetJilid || 'Jilid 1';
       const tgtPage = (isOldAutoJilid3 ? standard.targetPage : storedTarget?.targetUmmiPage) || standard.targetPage || 40;
+      const tgtSuratAyat = storedTarget?.targetUmmiSuratAyat || standard.targetSuratAyat || 'Al-Baqarah : 1-141';
       const evalRes = evaluateUmmiTerm(curJilid, curPage, tgtJilid, tgtPage);
 
       const target: TargetProgress = {
@@ -337,8 +348,10 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
         targetJuz: 0,
         targetUmmiJilid: tgtJilid,
         targetUmmiPage: tgtPage,
+        targetUmmiSuratAyat: isUmmiAlQuranLevel(tgtJilid) ? tgtSuratAyat : undefined,
         achievedUmmiJilid: curJilid,
         achievedUmmiPage: curPage,
+        achievedUmmiSuratAyat: isUmmiAlQuranLevel(curJilid) ? getStudentUmmiSurahAyah(std) : undefined,
         remainingJuz: 0,
         percentage: evalRes.percentage,
         status: evalRes.status,
@@ -568,13 +581,16 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
       const currentTargetSurat = storedHfl?.targetSuratAyat || (isClass7Bto7E(std, classes) && activeTermKey === 'Term 1' ? 'Al-Kautsar : 3' : '');
       const evalHfl = evaluateHafalanTerm(std.totalJuzHafal || 0, currentTargetJuz);
 
+      const effUmmiTargetJilid = storedUmmi?.targetUmmiJilid || stdStandard.targetJilid || 'Jilid 1';
+      const effUmmiTargetStr = isUmmiAlQuranLevel(effUmmiTargetJilid)
+        ? `${effUmmiTargetJilid} (${storedUmmi?.targetUmmiSuratAyat || stdStandard.targetSuratAyat || 'Al-Baqarah : 1-141'})`
+        : `${effUmmiTargetJilid} (Hal ${storedUmmi?.targetUmmiPage || stdStandard.targetPage || 40})`;
+
       return {
         student: std,
         currentTargetJuz,
         currentTargetSurat,
-        currentUmmiTarget: storedUmmi?.targetUmmiJilid
-          ? `${storedUmmi.targetUmmiJilid} (Hal ${storedUmmi.targetUmmiPage || 40})`
-          : `${stdStandard.targetJilid || 'Jilid 1'} (Hal ${stdStandard.targetPage || 40})`,
+        currentUmmiTarget: effUmmiTargetStr,
         status: bulkFormData.category === 'Ummi' ? (storedUmmi?.status || 'on-track') : (storedHfl?.status || evalHfl.status)
       };
     });
@@ -629,6 +645,7 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
       syncToRaport: true,
       targetUmmiJilid: 'Jilid 1',
       targetUmmiPage: 40,
+      targetUmmiSuratAyat: 'Al-Baqarah : 1-141',
       deadline: termDef.defaultDeadline,
       notes: ''
     });
@@ -733,6 +750,8 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
           Number(bulkFormData.targetUmmiPage)
         );
         const existing = ummiTargetMap.get(`${std.id}_${bulkFormData.term}`);
+        const isBulkTargetAlQuran = isUmmiAlQuranLevel(bulkFormData.targetUmmiJilid);
+        const bulkSuratAyat = (bulkFormData.targetUmmiSuratAyat || '').trim() || 'Al-Baqarah : 1-141';
 
         bulkTargetsToSave.push({
           id: existing?.id || `tgt-ummi-${std.id}-${bulkFormData.term.toLowerCase().replace(' ', '')}`,
@@ -745,8 +764,10 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
           targetJuz: 0,
           targetUmmiJilid: bulkFormData.targetUmmiJilid,
           targetUmmiPage: Number(bulkFormData.targetUmmiPage),
+          targetUmmiSuratAyat: isBulkTargetAlQuran ? bulkSuratAyat : undefined,
           achievedUmmiJilid: currentJilid,
           achievedUmmiPage: currentPage,
+          achievedUmmiSuratAyat: isUmmiAlQuranLevel(currentJilid) ? getStudentUmmiSurahAyah(std) : undefined,
           remainingJuz: 0,
           percentage: evalRes.percentage,
           status: evalRes.status,
@@ -755,7 +776,9 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
           deadline: bulkFormData.deadline,
           notes:
             bulkFormData.notes ||
-            `Target ${bulkFormData.term}: ${bulkFormData.targetUmmiJilid} Hal ${bulkFormData.targetUmmiPage}`
+            (isBulkTargetAlQuran
+              ? `Target ${bulkFormData.term}: ${bulkFormData.targetUmmiJilid} (${bulkSuratAyat})`
+              : `Target ${bulkFormData.term}: ${bulkFormData.targetUmmiJilid} Hal ${bulkFormData.targetUmmiPage}`)
         });
       }
     }
@@ -772,6 +795,8 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
         ? cleanSuratAyat
           ? `${cleanSuratAyat} (${bulkFormData.targetJuz} Juz)`
           : `${bulkFormData.targetJuz} Juz`
+        : isUmmiAlQuranLevel(bulkFormData.targetUmmiJilid)
+        ? `${bulkFormData.targetUmmiJilid} (${bulkFormData.targetUmmiSuratAyat || 'Al-Baqarah : 1-141'})`
         : `${bulkFormData.targetUmmiJilid} Hal ${bulkFormData.targetUmmiPage}`;
 
     setSyncFeedback(
@@ -903,7 +928,12 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
                       {isUmmi ? (
                         <div className="space-y-0.5">
                           <span className="text-emerald-800 font-black">
-                            {target.targetUmmiJilid || 'Jilid 1'} {target.targetUmmiPage ? `(Hal ${target.targetUmmiPage})` : ''}
+                            {target.targetUmmiJilid || 'Jilid 1'}{' '}
+                            {isUmmiAlQuranLevel(target.targetUmmiJilid)
+                              ? `(${target.targetUmmiSuratAyat || 'Al-Baqarah : 1-141'})`
+                              : target.targetUmmiPage
+                              ? `(Hal ${target.targetUmmiPage})`
+                              : ''}
                           </span>
                           <div className="text-[10px] text-slate-500 font-normal">
                             {target.term || selectedTerm} • DL: {target.deadline || '30 Sep 2026'}
@@ -934,8 +964,10 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
                           <span className="font-extrabold text-slate-800">
                             {student.currentUmmiJilid || 'Jilid 1'}
                           </span>
-                          <span className="text-slate-500 text-[11px] ml-1">
-                            Hal {student.currentUmmiPage || 1}
+                          <span className={`text-[11px] ml-1 ${isUmmiAlQuranLevel(student.currentUmmiJilid) ? 'text-emerald-700 font-semibold' : 'text-slate-500'}`}>
+                            {isUmmiAlQuranLevel(student.currentUmmiJilid)
+                              ? `— ${getStudentUmmiSurahAyah(student)}`
+                              : `Hal ${student.currentUmmiPage || 1}`}
                           </span>
                         </div>
                       ) : (
@@ -1875,17 +1907,30 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
                     </select>
                   </div>
 
-                  <div>
-                    <label className="block text-slate-700 font-bold mb-1">Target Halaman:</label>
-                    <input
-                      type="number"
-                      min="1"
-                      max="100"
-                      value={targetFormData.targetUmmiPage}
-                      onChange={(e) => setTargetFormData({ ...targetFormData, targetUmmiPage: parseInt(e.target.value) || 40 })}
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 font-bold focus:bg-white focus:ring-2 focus:ring-[#D4AF37] focus:outline-none"
-                    />
-                  </div>
+                  {isUmmiAlQuranLevel(targetFormData.targetUmmiJilid) ? (
+                    <div>
+                      <label className="block text-slate-700 font-bold mb-1">Target Tilawah (Surat &amp; Ayat):</label>
+                      <input
+                        type="text"
+                        value={targetFormData.targetUmmiSuratAyat}
+                        onChange={(e) => setTargetFormData({ ...targetFormData, targetUmmiSuratAyat: e.target.value })}
+                        placeholder="Contoh: Al-Baqarah : 1-141"
+                        className="w-full p-2.5 bg-slate-50 border border-emerald-300 rounded-xl text-slate-800 font-bold focus:bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-slate-700 font-bold mb-1">Target Halaman:</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="100"
+                        value={targetFormData.targetUmmiPage}
+                        onChange={(e) => setTargetFormData({ ...targetFormData, targetUmmiPage: parseInt(e.target.value) || 40 })}
+                        className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 font-bold focus:bg-white focus:ring-2 focus:ring-[#D4AF37] focus:outline-none"
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2151,7 +2196,10 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
                                   Target: {currentUmmiTarget}
                                 </div>
                                 <div className="text-[10px] text-slate-500">
-                                  Capaian: {student.currentUmmiJilid || 'Jilid 1'} Hal {student.currentUmmiPage || 1}
+                                  Capaian: {student.currentUmmiJilid || 'Jilid 1'}{' '}
+                                  {isUmmiAlQuranLevel(student.currentUmmiJilid)
+                                    ? `— ${getStudentUmmiSurahAyah(student)}`
+                                    : `Hal ${student.currentUmmiPage || 1}`}
                                 </div>
                               </>
                             )}
@@ -2254,19 +2302,34 @@ export const TargetsView: React.FC<TargetsViewProps> = ({
                         <option value="Munaqosyah">Munaqosyah</option>
                       </select>
                     </div>
-                    <div>
-                      <label className="block text-slate-700 font-bold mb-1">Target Halaman:</label>
-                      <input
-                        type="number"
-                        min="1"
-                        max="100"
-                        value={bulkFormData.targetUmmiPage}
-                        onChange={(e) =>
-                          setBulkFormData({ ...bulkFormData, targetUmmiPage: parseInt(e.target.value) || 40 })
-                        }
-                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 font-bold focus:ring-2 focus:ring-[#D4AF37] focus:outline-none"
-                      />
-                    </div>
+                    {isUmmiAlQuranLevel(bulkFormData.targetUmmiJilid) ? (
+                      <div>
+                        <label className="block text-slate-700 font-bold mb-1">Target Tilawah (Surat &amp; Ayat):</label>
+                        <input
+                          type="text"
+                          value={bulkFormData.targetUmmiSuratAyat}
+                          onChange={(e) =>
+                            setBulkFormData({ ...bulkFormData, targetUmmiSuratAyat: e.target.value })
+                          }
+                          placeholder="Contoh: Al-Baqarah : 1-141"
+                          className="w-full p-2.5 bg-white border border-emerald-300 rounded-xl text-slate-900 font-bold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                        />
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="block text-slate-700 font-bold mb-1">Target Halaman:</label>
+                        <input
+                          type="number"
+                          min="1"
+                          max="100"
+                          value={bulkFormData.targetUmmiPage}
+                          onChange={(e) =>
+                            setBulkFormData({ ...bulkFormData, targetUmmiPage: parseInt(e.target.value) || 40 })
+                          }
+                          className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 font-bold focus:ring-2 focus:ring-[#D4AF37] focus:outline-none"
+                        />
+                      </div>
+                    )}
                   </div>
                 )}
 

@@ -35,6 +35,13 @@ import { calculateCategory } from '../data/quranData';
 import { INITIAL_MATRIKULASI_STUDENTS, INITIAL_MATRIKULASI_RECORDS } from '../data/iqroData';
 import { isGrade8or9Student, isUmmiEnrolledStudent, isClass7Bto7E, isLegacyDefaultRaportTarget } from '../utils/gradeHelper';
 import { getGradeFromScore } from '../utils/gradeConversion';
+import { 
+  isUmmiAlQuranLevel, 
+  formatUmmiRaportCapaian, 
+  getUmmiRecordCapaianShort, 
+  getStudentUmmiSurahAyah,
+  parseUmmiCapaianText 
+} from '../utils/ummiHelper';
 import { TermName } from '../types';
 import { getStudentStandardTermTarget, evaluateHafalanTerm, evaluateUmmiTerm } from '../data/targetTermData';
 import { 
@@ -188,6 +195,9 @@ function markDeletedId(id: string): void {
   }
 }
 
+// Reentrancy guard to prevent recursive generation loops
+let isAutoGeneratingTermTargets = false;
+
 // Local storage helpers
 function getItem<T>(key: string, defaultVal: T): T {
   try {
@@ -204,7 +214,20 @@ function setItem<T>(key: string, val: T): void {
   try {
     localStorage.setItem(key, JSON.stringify(val));
   } catch (e) {
-    console.error(`Error writing ${key} to storage:`, e);
+    console.warn(`Error writing ${key} to storage, attempting safe serialization:`, e);
+    try {
+      const seen = new WeakSet();
+      const safeStr = JSON.stringify(val, (_k, v) => {
+        if (typeof v === 'object' && v !== null) {
+          if (seen.has(v)) return undefined;
+          seen.add(v);
+        }
+        return v;
+      });
+      localStorage.setItem(key, safeStr);
+    } catch (fallbackErr) {
+      console.error(`Failed writing ${key} to storage even with safe serialization:`, fallbackErr);
+    }
   }
 }
 
@@ -778,6 +801,7 @@ export const storageService = {
           let updated = false;
           let newJilid = s.currentUmmiJilid;
           let newPage = s.currentUmmiPage;
+          let newSurahAyah = s.currentUmmiSurahAyah;
           let newRaportCapaian = s.raportUmmiCapaian;
           let newLastHafalan = s.lastHafalan;
           let newLastHafalanDate = s.lastHafalanDate;
@@ -817,13 +841,32 @@ export const storageService = {
                   newPage = latestUmmi.page;
                   updated = true;
                 }
-                const expectedCapaian = `${latestUmmi.jilid} halaman ${latestUmmi.page || 1}`;
-                if (newRaportCapaian !== expectedCapaian) {
-                  newRaportCapaian = expectedCapaian;
-                  updated = true;
+                if (isUmmiAlQuranLevel(latestUmmi.jilid)) {
+                  const recTilawah = getUmmiRecordCapaianShort(latestUmmi);
+                  if (recTilawah && recTilawah !== 'Tilawah Al-Qur\'an' && newSurahAyah !== recTilawah) {
+                    newSurahAyah = recTilawah;
+                    updated = true;
+                  }
+                  const expectedCapaian = formatUmmiRaportCapaian(latestUmmi.jilid, latestUmmi.page, newSurahAyah || recTilawah);
+                  if (newRaportCapaian !== expectedCapaian) {
+                    newRaportCapaian = expectedCapaian;
+                    updated = true;
+                  }
+                } else {
+                  const expectedCapaian = `${latestUmmi.jilid} halaman ${latestUmmi.page || 1}`;
+                  if (newRaportCapaian !== expectedCapaian) {
+                    newRaportCapaian = expectedCapaian;
+                    updated = true;
+                  }
                 }
               } else if (studentUpdatedAt > ummiUpdatedAt && newJilid && newJilid !== '-') {
-                if (latestUmmi.jilid !== newJilid || latestUmmi.page !== (newPage || 1) || latestUmmi.studentId !== s.id) {
+                const targetTilawah = isUmmiAlQuranLevel(newJilid) ? (newSurahAyah || getStudentUmmiSurahAyah(s, latestUmmi)) : undefined;
+                if (
+                  latestUmmi.jilid !== newJilid ||
+                  latestUmmi.page !== (newPage || 1) ||
+                  (targetTilawah && latestUmmi.tilawahRange !== targetTilawah) ||
+                  latestUmmi.studentId !== s.id
+                ) {
                   const uIdx = mergedUmmi.findIndex(u => u.id === latestUmmi.id);
                   if (uIdx >= 0) {
                     mergedUmmi[uIdx] = {
@@ -831,6 +874,7 @@ export const storageService = {
                       studentId: s.id,
                       jilid: newJilid,
                       page: newPage || 1,
+                      ...(targetTilawah ? { tilawahRange: targetTilawah } : {}),
                       _updatedAt: studentUpdatedAt
                     } as any;
                     ummiChanged = true;
@@ -870,6 +914,7 @@ export const storageService = {
               ...s,
               currentUmmiJilid: newJilid,
               currentUmmiPage: newPage,
+              ...(newSurahAyah !== undefined ? { currentUmmiSurahAyah: newSurahAyah } : {}),
               raportUmmiCapaian: newRaportCapaian,
               raportTargetHafalan: newRaportTarget,
               targetSuratAyat: newTargetSuratAyat,
@@ -1911,20 +1956,36 @@ export const storageService = {
     } else {
       const jilidOrPageChanged = !prevStudent || 
         prevStudent.currentUmmiJilid !== sanitizedStudent.currentUmmiJilid || 
-        prevStudent.currentUmmiPage !== sanitizedStudent.currentUmmiPage;
+        prevStudent.currentUmmiPage !== sanitizedStudent.currentUmmiPage ||
+        prevStudent.currentUmmiSurahAyah !== sanitizedStudent.currentUmmiSurahAyah;
       const raportCapaianChanged = Boolean(prevStudent && prevStudent.raportUmmiCapaian !== sanitizedStudent.raportUmmiCapaian);
 
       if (raportCapaianChanged && !jilidOrPageChanged) {
-        const parsed = parseCapaian(sanitizedStudent.raportUmmiCapaian);
+        const parsed = parseUmmiCapaianText(
+          sanitizedStudent.raportUmmiCapaian || '',
+          sanitizedStudent.currentUmmiJilid,
+          sanitizedStudent.currentUmmiPage,
+          sanitizedStudent.currentUmmiSurahAyah
+        );
         if (parsed.jilid) {
           sanitizedStudent.currentUmmiJilid = parsed.jilid;
         }
-        if (parsed.page) {
+        if (isUmmiAlQuranLevel(parsed.jilid)) {
+          sanitizedStudent.currentUmmiSurahAyah = parsed.surahAyah || sanitizedStudent.currentUmmiSurahAyah || 'Al-Fatihah : 1-7';
+        } else if (parsed.page) {
           sanitizedStudent.currentUmmiPage = parsed.page;
         }
       } else if (sanitizedStudent.currentUmmiJilid && sanitizedStudent.currentUmmiJilid !== '-') {
         const parsedFromCapaian = parseCapaian(sanitizedStudent.raportUmmiCapaian);
-        if (jilidOrPageChanged || !sanitizedStudent.raportUmmiCapaian || (parsedFromCapaian.jilid && parsedFromCapaian.jilid !== sanitizedStudent.currentUmmiJilid)) {
+        if (isUmmiAlQuranLevel(sanitizedStudent.currentUmmiJilid)) {
+          const tilawahText = sanitizedStudent.currentUmmiSurahAyah || getStudentUmmiSurahAyah(sanitizedStudent);
+          if (!sanitizedStudent.currentUmmiSurahAyah) {
+            sanitizedStudent.currentUmmiSurahAyah = tilawahText;
+          }
+          if (jilidOrPageChanged || !sanitizedStudent.raportUmmiCapaian || (parsedFromCapaian.jilid && !isUmmiAlQuranLevel(parsedFromCapaian.jilid))) {
+            sanitizedStudent.raportUmmiCapaian = formatUmmiRaportCapaian(sanitizedStudent.currentUmmiJilid, sanitizedStudent.currentUmmiPage, tilawahText);
+          }
+        } else if (jilidOrPageChanged || !sanitizedStudent.raportUmmiCapaian || (parsedFromCapaian.jilid && parsedFromCapaian.jilid !== sanitizedStudent.currentUmmiJilid)) {
           sanitizedStudent.raportUmmiCapaian = `${sanitizedStudent.currentUmmiJilid} halaman ${sanitizedStudent.currentUmmiPage || 1}`;
         }
       }
@@ -1943,6 +2004,9 @@ export const storageService = {
           }
         });
 
+        const isAlQuranNow = isUmmiAlQuranLevel(sanitizedStudent.currentUmmiJilid);
+        const activeTilawah = isAlQuranNow ? (sanitizedStudent.currentUmmiSurahAyah || 'Al-Fatihah : 1-7') : undefined;
+
         if (matchingIndices.length > 0) {
           matchingIndices.sort((iA, iB) => compareRecordsDesc(ummiList[iA], ummiList[iB]));
           const latestIdx = matchingIndices[0];
@@ -1956,6 +2020,7 @@ export const storageService = {
               if (
                 rec.jilid !== sanitizedStudent.currentUmmiJilid ||
                 rec.page !== (sanitizedStudent.currentUmmiPage || 1) ||
+                (isAlQuranNow && rec.tilawahRange !== activeTilawah) ||
                 rec.studentId !== sanitizedStudent.id
               ) {
                 const updatedRec: UmmiRecord & { _updatedAt?: number } = {
@@ -1963,6 +2028,7 @@ export const storageService = {
                   studentId: sanitizedStudent.id,
                   jilid: sanitizedStudent.currentUmmiJilid,
                   page: sanitizedStudent.currentUmmiPage || 1,
+                  ...(isAlQuranNow && activeTilawah ? { tilawahRange: activeTilawah } : {}),
                   _updatedAt: now
                 };
                 ummiList[idxToCheck] = updatedRec;
@@ -1993,7 +2059,10 @@ export const storageService = {
             date: new Date().toISOString().split('T')[0],
             jilid: sanitizedStudent.currentUmmiJilid as any,
             page: sanitizedStudent.currentUmmiPage || 1,
-            materialName: `${sanitizedStudent.currentUmmiJilid} Hal. ${sanitizedStudent.currentUmmiPage || 1}`,
+            ...(isAlQuranNow && activeTilawah ? { tilawahRange: activeTilawah } : {}),
+            materialName: isAlQuranNow
+              ? `Tilawah Al-Qur'an: ${activeTilawah}`
+              : `${sanitizedStudent.currentUmmiJilid} Hal. ${sanitizedStudent.currentUmmiPage || 1}`,
             score: 86,
             status: 'Lulus',
             notes: 'Alhamdulillah lancar dan sesuai kaidah.',
@@ -2251,10 +2320,13 @@ export const storageService = {
     const classes = this.getClasses();
     const teachers = this.getTeachers();
 
-    const headers = ['NIS', 'NISN', 'Nama Lengkap', 'Panggilan', 'Gender', 'Kelas', 'Guru Pembimbing', 'Program', 'Target Juz', 'Juz Hafal', 'Surah Hafal', 'Ayat Hafal', 'Jilid Ummi', 'Halaman Ummi', 'Nama Wali', 'No HP Wali'];
+    const headers = ['NIS', 'NISN', 'Nama Lengkap', 'Panggilan', 'Gender', 'Kelas', 'Guru Pembimbing', 'Program', 'Target Juz', 'Juz Hafal', 'Surah Hafal', 'Ayat Hafal', 'Jilid Ummi', 'Capaian Ummi (Hal / Surat & Ayat)', 'Nama Wali', 'No HP Wali'];
     const rows = students.map(s => {
       const cls = classes.find(c => c.id === s.classId)?.name || '-';
       const tch = teachers.find(t => t.id === s.teacherId)?.name || '-';
+      const capaianCol = isUmmiAlQuranLevel(s.currentUmmiJilid)
+        ? `"${getStudentUmmiSurahAyah(s)}"`
+        : s.currentUmmiPage || 1;
       return [
         `"${s.nis}"`,
         `"${s.nisn || '-'}"`,
@@ -2269,7 +2341,7 @@ export const storageService = {
         s.totalSurahHafal,
         s.totalAyahHafal,
         `"${s.currentUmmiJilid || '-'}"`,
-        s.currentUmmiPage || 1,
+        capaianCol,
         `"${s.parentName || '-'}"`,
         `"${s.parentPhone || '-'}"`
       ].join(',');
@@ -2321,12 +2393,15 @@ export const storageService = {
     const teachers = this.getTeachers();
     const classes = this.getClasses();
 
-    const headers = ['Tanggal', 'NIS', 'Nama Santri', 'Kelas', 'Guru Pengampu', 'Jilid Ummi', 'Halaman', 'Materi Pokok', 'Nilai Angka', 'Nilai Huruf', 'Status Kelulusan', 'Catatan'];
+    const headers = ['Tanggal', 'NIS', 'Nama Santri', 'Kelas', 'Guru Pengampu', 'Jilid Ummi', 'Capaian (Hal / Surat & Ayat)', 'Materi Pokok', 'Nilai Angka', 'Nilai Huruf', 'Status Kelulusan', 'Catatan'];
     const rows = records.map(r => {
       const std = students.find(s => s.id === r.studentId);
       const cls = classes.find(c => c.id === std?.classId)?.name || '-';
       const tch = teachers.find(t => t.id === r.teacherId)?.name || '-';
       const gradeLetter = getGradeFromScore(r.score || 85).letter;
+      const capaianCell = isUmmiAlQuranLevel(r.jilid)
+        ? `"${getUmmiRecordCapaianShort(r)}"`
+        : r.page || 1;
       return [
         `"${r.date || '-'}"`,
         `"${std?.nis || '-'}"`,
@@ -2334,7 +2409,7 @@ export const storageService = {
         `"${cls}"`,
         `"${tch}"`,
         `"${r.jilid || '-'}"`,
-        r.page || 1,
+        capaianCell,
         `"${(r.materialName || '-').replace(/"/g, '""')}"`,
         r.score || 0,
         `"${gradeLetter}"`,
@@ -2511,11 +2586,15 @@ export const storageService = {
       const classes = this.getClasses();
       if (!isGrade8or9Student(student, classes)) {
         const gradeLetter = getGradeFromScore(stampedRecord.score).letter;
+        const tilawahText = isUmmiAlQuranLevel(stampedRecord.jilid)
+          ? getUmmiRecordCapaianShort(stampedRecord)
+          : student.currentUmmiSurahAyah;
         const updatedStudent: Student = {
           ...student,
           currentUmmiJilid: stampedRecord.jilid,
           currentUmmiPage: stampedRecord.page,
-          raportUmmiCapaian: `${stampedRecord.jilid} halaman ${stampedRecord.page}`,
+          ...(isUmmiAlQuranLevel(stampedRecord.jilid) ? { currentUmmiSurahAyah: tilawahText } : {}),
+          raportUmmiCapaian: formatUmmiRaportCapaian(stampedRecord.jilid, stampedRecord.page, tilawahText),
           raportUmmiNilai: gradeLetter
         };
         this.saveStudent(updatedStudent);
@@ -2553,11 +2632,15 @@ export const storageService = {
       const classes = this.getClasses();
       if (!isGrade8or9Student(student, classes)) {
         const gradeLetter = getGradeFromScore(stampedRecord.score).letter;
+        const tilawahText = isUmmiAlQuranLevel(stampedRecord.jilid)
+          ? getUmmiRecordCapaianShort(stampedRecord)
+          : student.currentUmmiSurahAyah;
         this.saveStudent({
           ...student,
           currentUmmiJilid: stampedRecord.jilid,
           currentUmmiPage: stampedRecord.page,
-          raportUmmiCapaian: `${stampedRecord.jilid} halaman ${stampedRecord.page}`,
+          ...(isUmmiAlQuranLevel(stampedRecord.jilid) ? { currentUmmiSurahAyah: tilawahText } : {}),
+          raportUmmiCapaian: formatUmmiRaportCapaian(stampedRecord.jilid, stampedRecord.page, tilawahText),
           raportUmmiNilai: gradeLetter
         });
       }
@@ -2582,17 +2665,21 @@ export const storageService = {
           .filter(r => r.studentId === student.id || r.studentId === student.nis)
           .sort(compareRecordsDesc);
         if (remaining.length > 0) {
+          const top = remaining[0];
+          const tilawahText = isUmmiAlQuranLevel(top.jilid) ? getUmmiRecordCapaianShort(top) : undefined;
           this.saveStudent({
             ...student,
-            currentUmmiJilid: remaining[0].jilid,
-            currentUmmiPage: remaining[0].page,
-            raportUmmiCapaian: `${remaining[0].jilid} halaman ${remaining[0].page}`
+            currentUmmiJilid: top.jilid,
+            currentUmmiPage: top.page,
+            ...(isUmmiAlQuranLevel(top.jilid) ? { currentUmmiSurahAyah: tilawahText } : {}),
+            raportUmmiCapaian: formatUmmiRaportCapaian(top.jilid, top.page, tilawahText)
           });
         } else {
           this.saveStudent({
             ...student,
             currentUmmiJilid: 'Jilid 1',
             currentUmmiPage: 1,
+            currentUmmiSurahAyah: undefined,
             raportUmmiCapaian: 'Jilid 1 halaman 1'
           });
         }
@@ -2689,16 +2776,32 @@ export const storageService = {
 
   // Targets & Capaian (Hafalan & Ummi per Term / Tahunan)
   getTargets(): TargetProgress[] {
-    return getItem(STORAGE_KEYS.TARGETS, INITIAL_TARGETS);
+    const list = getItem<TargetProgress[]>(STORAGE_KEYS.TARGETS, INITIAL_TARGETS);
+    if (!list || list.length === 0 || !list.some(t => t && t.targetType === 'Term' && t.term)) {
+      if (!isAutoGeneratingTermTargets) {
+        isAutoGeneratingTermTargets = true;
+        try {
+          const generated = this.generateDefaultTermTargets();
+          if (generated && generated.count > 0) {
+            return getItem<TargetProgress[]>(STORAGE_KEYS.TARGETS, INITIAL_TARGETS);
+          }
+        } catch (e) {
+          console.warn('Auto-init default term targets failed:', e);
+        } finally {
+          isAutoGeneratingTermTargets = false;
+        }
+      }
+    }
+    return list;
   },
   saveTarget(target: TargetProgress): void {
-    const targets = this.getTargets();
+    const targets = getItem<TargetProgress[]>(STORAGE_KEYS.TARGETS, INITIAL_TARGETS) || [];
     const idx = targets.findIndex(t => 
-      t.id === target.id || 
+      t && (t.id === target.id || 
       (t.studentId === target.studentId && 
        t.targetType === target.targetType && 
        (t.term || '') === (target.term || '') && 
-       (t.category || 'Hafalan') === (target.category || 'Hafalan'))
+       (t.category || 'Hafalan') === (target.category || 'Hafalan')))
     );
     const enrichedTarget: TargetProgress = {
       ...target,
@@ -2714,10 +2817,12 @@ export const storageService = {
     this.notifyListeners();
   },
   saveTargetsBulk(newTargets: TargetProgress[]): void {
-    const targets = this.getTargets();
+    if (!newTargets || newTargets.length === 0) return;
+    const targets = getItem<TargetProgress[]>(STORAGE_KEYS.TARGETS, INITIAL_TARGETS) || [];
     const targetMap = new Map<string, TargetProgress>();
     
     for (const t of targets) {
+      if (!t || !t.id) continue;
       targetMap.set(t.id, t);
       const key = `${t.studentId}_${t.targetType}_${t.term || ''}_${t.category || 'Hafalan'}`;
       targetMap.set(key, t);
@@ -2725,6 +2830,7 @@ export const storageService = {
 
     const itemsToCloud: TargetProgress[] = [];
     for (const item of newTargets) {
+      if (!item || !item.id) continue;
       const key = `${item.studentId}_${item.targetType}_${item.term || ''}_${item.category || 'Hafalan'}`;
       const existing = targetMap.get(item.id) || targetMap.get(key);
       const enriched: TargetProgress = {
@@ -2749,16 +2855,16 @@ export const storageService = {
     this.notifyListeners();
   },
   deleteTarget(id: string): void {
-    const list = this.getTargets().filter(t => t.id !== id);
+    const list = (getItem<TargetProgress[]>(STORAGE_KEYS.TARGETS, INITIAL_TARGETS) || []).filter(t => t && t.id !== id);
     setItem(STORAGE_KEYS.TARGETS, list);
     deleteDocFromCloud('targets', id);
     this.notifyListeners();
   },
   updateStudentTargetProgress(studentId: string, currentJuz: number): void {
-    const targets = this.getTargets();
+    const targets = getItem<TargetProgress[]>(STORAGE_KEYS.TARGETS, INITIAL_TARGETS) || [];
     let hasChanges = false;
     targets.forEach(t => {
-      if (t.studentId === studentId && (t.category === 'Hafalan' || !t.category)) {
+      if (t && t.studentId === studentId && (t.category === 'Hafalan' || !t.category)) {
         t.achievedJuz = currentJuz;
         t.currentAchievement = currentJuz;
         t.remainingJuz = Math.max(0, Number(((t.targetJuz || 0) - currentJuz).toFixed(1)));
@@ -2789,7 +2895,7 @@ export const storageService = {
 
       // 1. Target Hafalan untuk 4 Term (Semua Jenjang)
       for (const term of terms) {
-        const stdHafalan = getStudentStandardTermTarget(std, term, 'Hafalan');
+        const stdHafalan = getStudentStandardTermTarget(std, term, 'Hafalan', classes);
         const evalHafalan = evaluateHafalanTerm(std.totalJuzHafal || 0, stdHafalan.targetNumber);
         
         generated.push({
@@ -2801,6 +2907,7 @@ export const storageService = {
           academicYear: '2026/2027',
           period: `${term} (${term === 'Term 1' ? 'Juli - Sep' : term === 'Term 2' ? 'Okt - Des' : term === 'Term 3' ? 'Jan - Mar' : 'Apr - Jun'} 2026)`,
           targetJuz: stdHafalan.targetNumber,
+          targetSuratAyat: stdHafalan.targetValue === 'Al-Kautsar : 3' ? 'Al-Kautsar : 3' : undefined,
           achievedJuz: std.totalJuzHafal || 0,
           currentAchievement: std.totalJuzHafal || 0,
           remainingJuz: evalHafalan.remainingJuz,
@@ -2814,7 +2921,7 @@ export const storageService = {
       // 2. Target UMMI untuk 4 Term (Khusus Siswa Level 7 / yang mengikuti pembelajaran Ummi)
       if (isUmmiEnrolledStudent(std, classes)) {
         for (const term of terms) {
-          const stdUmmi = getStudentStandardTermTarget(std, term, 'Ummi');
+          const stdUmmi = getStudentStandardTermTarget(std, term, 'Ummi', classes);
           const evalUmmi = evaluateUmmiTerm(
             std.currentUmmiJilid || 'Jilid 1',
             std.currentUmmiPage || 1,
@@ -2833,8 +2940,10 @@ export const storageService = {
             targetJuz: 0,
             targetUmmiJilid: stdUmmi.targetJilid,
             targetUmmiPage: stdUmmi.targetPage,
+            targetUmmiSuratAyat: isUmmiAlQuranLevel(stdUmmi.targetJilid) ? (stdUmmi.targetSuratAyat || 'Al-Baqarah : 1-141') : undefined,
             achievedUmmiJilid: std.currentUmmiJilid || 'Jilid 1',
             achievedUmmiPage: std.currentUmmiPage || 1,
+            achievedUmmiSuratAyat: isUmmiAlQuranLevel(std.currentUmmiJilid) ? getStudentUmmiSurahAyah(std) : undefined,
             remainingJuz: 0,
             percentage: evalUmmi.percentage,
             status: evalUmmi.status,

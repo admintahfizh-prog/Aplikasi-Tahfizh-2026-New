@@ -222,10 +222,10 @@ export const UMMI_TERM_STANDARDS: TermCurriculumStandard[] = [
     terms: [
       {
         term: 'Term 1',
-        targetValue: 'Tuntas Jilid 3 & Al-Qur\'an Hal 1-150',
-        targetNumber: 150,
-        materialSummary: 'Penuntasan kaidah dasar & tartil mushaf Al-Qur\'an juz awal dengan irama Ummi (Hijaz/Rost)',
-        competencyIndicator: 'Kelancaran tilawah 1 juz/minggu, nafas stabil, waqaf wal ibtida\' tepat.'
+        targetValue: 'Tuntas Jilid 3 & Tilawah Al-Qur\'an (Al-Baqarah : 1-141)',
+        targetNumber: 141,
+        materialSummary: 'Penuntasan kaidah dasar & tartil mushaf Al-Qur\'an (Tilawah Juz 1: Al-Fatihah s.d. Al-Baqarah 141) dengan irama Ummi (Hijaz/Rost)',
+        competencyIndicator: 'Kelancaran tilawah surat & ayat secara tartil, nafas stabil, waqaf wal ibtida\' tepat.'
       },
       {
         term: 'Term 2',
@@ -263,6 +263,7 @@ export function getStudentStandardTermTarget(
   targetNumber: number;
   targetJilid?: string;
   targetPage?: number;
+  targetSuratAyat?: string;
   deadline: string;
   notes: string;
 } {
@@ -379,12 +380,13 @@ export function getStudentStandardTermTarget(
       // Jalur Lanjutan (Al-Qur'an, Gharib, Tajwid, Munaqosyah):
       if (qIndex === 1) {
         return {
-          targetValue: 'Tuntas Tilawah Al-Qur\'an',
+          targetValue: 'Tilawah Al-Qur\'an (Al-Baqarah : 1-141)',
           targetNumber: 100,
           targetJilid: 'Al-Qur\'an',
-          targetPage: 50,
+          targetPage: 1,
+          targetSuratAyat: 'Al-Baqarah : 1-141',
           deadline: termDef.defaultDeadline,
-          notes: 'Target Term 1: Pemantapan tilawah Al-Qur\'an Juz 1 - 2 tartil Ummi.'
+          notes: 'Target Term 1: Pemantapan tilawah Al-Qur\'an (Al-Fatihah & Al-Baqarah : 1-141) tartil Ummi.'
         };
       } else if (qIndex === 2) {
         return {
@@ -474,6 +476,14 @@ export function evaluateUmmiTerm(
   }
 
   if (currentRank === targetRank) {
+    const isAlQuranTarget = targetJilid === "Al-Qur'an" || targetJilid === "Al-Quran";
+    if (isAlQuranTarget) {
+      return {
+        percentage: 90,
+        status: 'on-track',
+        summary: `Tilawah Al-Qur'an aktif (Sesuai target)`
+      };
+    }
     const pct = Math.min(100, Math.round(((currentPage || 1) / (targetPage || 40)) * 100));
     const status = pct >= 75 ? 'on-track' : pct >= 40 ? 'needs-attention' : 'behind';
     return {

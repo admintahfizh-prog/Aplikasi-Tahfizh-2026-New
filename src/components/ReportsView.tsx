@@ -43,6 +43,12 @@ import { Card3D } from './Card3D';
 import { MonthlyHafalanRecapModal } from './MonthlyHafalanRecapModal';
 import { isGrade8or9Student, isClass7Bto7E, resolveRaportTargetHafalan } from '../utils/gradeHelper';
 import { getGradeFromScore } from '../utils/gradeConversion';
+import {
+  isUmmiAlQuranLevel,
+  getStudentUmmiSurahAyah,
+  getStudentUmmiShortCapaian,
+  getUmmiRecordCapaianShort
+} from '../utils/ummiHelper';
 import { getStudentStandardTermTarget, evaluateUmmiTerm, TERM_DEFINITIONS } from '../data/targetTermData';
 
 interface ReportsViewProps {
@@ -97,13 +103,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     const isOldAutoJilid3 = termKey === 'Term 1' && curJilid === 'Jilid 3' && storedTarget?.targetUmmiJilid === 'Al-Qur\'an' && (storedTarget?.notes || '').startsWith('Target Term 1: Pemantapan tilawah');
     const targetJilid = (isOldAutoJilid3 ? standard.targetJilid : storedTarget?.targetUmmiJilid) || standard.targetJilid || 'Jilid 1';
     const targetPage = (isOldAutoJilid3 ? standard.targetPage : storedTarget?.targetUmmiPage) || standard.targetPage || 40;
+    const targetSuratAyat = storedTarget?.targetUmmiSuratAyat || standard.targetSuratAyat || 'Al-Baqarah : 1-141';
+    const curSuratAyat = isUmmiAlQuranLevel(curJilid) ? getStudentUmmiSurahAyah(std) : '';
     const evalRes = evaluateUmmiTerm(curJilid, curPage, targetJilid, targetPage);
 
     return {
       targetJilid,
       targetPage,
+      targetSuratAyat,
       curJilid,
       curPage,
+      curSuratAyat,
       percentage: evalRes.percentage,
       status: evalRes.status,
       summary: evalRes.summary
@@ -427,6 +437,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           ? 'Perlu Ditingkatkan'
           : 'Tertinggal';
 
+      const isTargetAlQuran = isUmmiAlQuranLevel(ummiInfo.targetJilid);
+      const isCurAlQuran = isUmmiAlQuranLevel(ummiInfo.curJilid);
       return {
         No: idx + 1,
         NIS: std.nis || '-',
@@ -436,9 +448,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         'Guru Pembimbing': teacher?.name || '-',
         'Periode Evaluasi': termKey,
         'Target Jilid Ummi': ummiInfo.targetJilid,
-        'Target Halaman': ummiInfo.targetPage,
+        'Target Capaian (Hal / Tilawah)': isTargetAlQuran ? ummiInfo.targetSuratAyat : `Hal. ${ummiInfo.targetPage}`,
         'Capaian Jilid Saat Ini': ummiInfo.curJilid,
-        'Capaian Halaman Saat Ini': ummiInfo.curPage,
+        'Capaian Saat Ini (Hal / Tilawah)': isCurAlQuran ? ummiInfo.curSuratAyat : `Hal. ${ummiInfo.curPage}`,
         'Persentase Capaian (%)': `${ummiInfo.percentage}%`,
         'Nilai Rata-rata': std.avgScore || 85,
         'Grade Ummi': `Grade ${gradeLetter}`,
@@ -496,7 +508,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         Kelas: cls?.name || '-',
         'Guru Pengampu': tch?.name || '-',
         'Jilid Ummi': r.jilid || '-',
-        Halaman: r.page || 1,
+        'Capaian (Hal / Tilawah)': isUmmiAlQuranLevel(r.jilid) ? getUmmiRecordCapaianShort(r) : `Hal. ${r.page || 1}`,
         'Materi Pokok': r.materialName || '-',
         'Nilai Angka': r.score || 0,
         'Grade Huruf': gradeLetter,
@@ -612,8 +624,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             'Capaian Hafalan (Juz)': std.totalJuzHafal || 0,
             '% Capaian Hafalan': `${hflPercent}%`,
             'Hafalan Terakhir': std.lastHafalan || '-',
-            'Target Ummi': ummiInfo ? `${ummiInfo.targetJilid} Hal ${ummiInfo.targetPage}` : '- (Non-Ummi)',
-            'Capaian Ummi Saat Ini': ummiInfo ? `${ummiInfo.curJilid} Hal ${ummiInfo.curPage}` : '- (Non-Ummi)',
+            'Target Ummi': ummiInfo
+              ? isUmmiAlQuranLevel(ummiInfo.targetJilid)
+                ? `${ummiInfo.targetJilid} (${ummiInfo.targetSuratAyat})`
+                : `${ummiInfo.targetJilid} Hal ${ummiInfo.targetPage}`
+              : '- (Non-Ummi)',
+            'Capaian Ummi Saat Ini': ummiInfo
+              ? isUmmiAlQuranLevel(ummiInfo.curJilid)
+                ? `${ummiInfo.curJilid} (${ummiInfo.curSuratAyat})`
+                : `${ummiInfo.curJilid} Hal ${ummiInfo.curPage}`
+              : '- (Non-Ummi)',
             '% Capaian Ummi': ummiInfo ? `${ummiInfo.percentage}%` : '-',
             'Nilai Rata-rata': std.avgScore || 0
           };
@@ -710,7 +730,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
       let ummiIbadahDesc = '-';
       if (!isGr89) {
-        ummiIbadahDesc = `${std.currentUmmiJilid || 'Jilid 1'} hal. ${std.currentUmmiPage || 1} (Grade ${std.avgScore ? getGradeFromScore(std.avgScore).letter : 'B+'})`;
+        const curUmmiJ = std.currentUmmiJilid || 'Jilid 1';
+        const curCapaianStr = isUmmiAlQuranLevel(curUmmiJ)
+          ? getStudentUmmiSurahAyah(std)
+          : `hal. ${std.currentUmmiPage || 1}`;
+        ummiIbadahDesc = `${curUmmiJ} ${curCapaianStr} (Grade ${std.avgScore ? getGradeFromScore(std.avgScore).letter : 'B+'})`;
       } else {
         const shalat = (std as any).raportIbadahShalat || 90;
         const dzikir = (std as any).raportIbadahDzikir || 88;
@@ -1622,10 +1646,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       {reportType === 'ummi' && ummiTargetInfo && (
                         <>
                           <td className="p-2 text-center border-r border-slate-200 font-semibold text-slate-800">
-                            {ummiTargetInfo.targetJilid} <span className="text-slate-500 text-[11px]">(Hal. {ummiTargetInfo.targetPage})</span>
+                            {ummiTargetInfo.targetJilid}{' '}
+                            <span className="text-slate-500 text-[11px]">
+                              ({isUmmiAlQuranLevel(ummiTargetInfo.targetJilid) ? ummiTargetInfo.targetSuratAyat : `Hal. ${ummiTargetInfo.targetPage}`})
+                            </span>
                           </td>
                           <td className="p-2 text-center border-r border-slate-200 font-bold text-[#8C7015]">
-                            {ummiTargetInfo.curJilid} <span className="text-slate-600 font-semibold text-[11px]">(Hal. {ummiTargetInfo.curPage})</span>
+                            {ummiTargetInfo.curJilid}{' '}
+                            <span className="text-emerald-700 font-semibold text-[11px]">
+                              ({isUmmiAlQuranLevel(ummiTargetInfo.curJilid) ? ummiTargetInfo.curSuratAyat : `Hal. ${ummiTargetInfo.curPage}`})
+                            </span>
                           </td>
                           <td className="p-2 text-center border-r border-slate-200 font-bold text-emerald-700">
                             {ummiTargetInfo.percentage}%
@@ -1689,10 +1719,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
                         let ummiIbadahCell: React.ReactNode = null;
                         if (!isGr89) {
+                          const curJilid = std.currentUmmiJilid || 'Jilid 1';
+                          const isAlQuran = isUmmiAlQuranLevel(curJilid);
                           ummiIbadahCell = (
                             <div>
-                              <span className="font-bold text-slate-800">{std.currentUmmiJilid || 'Jilid 1'}</span>
-                              <span className="text-slate-500 text-[10px]"> hal. {std.currentUmmiPage || 1}</span>
+                              <span className="font-bold text-slate-800">{curJilid}</span>
+                              <span className={`text-[10px] ${isAlQuran ? 'text-emerald-700 font-semibold' : 'text-slate-500'}`}>
+                                {' '}{isAlQuran ? `— ${getStudentUmmiSurahAyah(std)}` : `hal. ${std.currentUmmiPage || 1}`}
+                              </span>
                               <span className="ml-1 px-1.5 py-0.2 rounded bg-blue-100 text-blue-900 font-extrabold text-[10px]">
                                 Grade {std.avgScore ? getGradeFromScore(std.avgScore).letter : 'B+'}
                               </span>

@@ -34,9 +34,16 @@ import {
 import { Student, Teacher, ClassItem, Role, User, HalaqahGroup, AttendanceRecord } from '../types';
 import { storageService } from '../services/storageService';
 import { UMMI_JILIDS } from '../data/ummiData';
+import { SURAH_LIST } from '../data/quranData';
 import { AvatarBadge } from './AvatarBadge';
 import { Card3D } from './Card3D';
 import { isGrade8or9Student, isGrade8or9Class } from '../utils/gradeHelper';
+import {
+  isUmmiAlQuranLevel,
+  getStudentUmmiFullCapaian,
+  formatUmmiRaportCapaian,
+  getStudentUmmiSurahAyah
+} from '../utils/ummiHelper';
 import { HalaqahFilterBar } from './HalaqahFilterBar';
 import { 
   filterStudentsByHalaqah, 
@@ -297,6 +304,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     targetJuz: 4.0,
     currentUmmiJilid: 'Jilid 1',
     currentUmmiPage: 1,
+    currentUmmiSurahAyah: 'Al-Fatihah : 1-7',
     photo: '',
     entryYear: '2026',
     totalJuzHafal: 0,
@@ -361,6 +369,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       targetJuz: 4.0,
       currentUmmiJilid: 'Jilid 1',
       currentUmmiPage: 1,
+      currentUmmiSurahAyah: 'Al-Fatihah : 1-7',
       photo: '',
       entryYear: '2026',
       totalJuzHafal: 0,
@@ -388,6 +397,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
     const nextJilid = formData.currentUmmiJilid || 'Jilid 1';
     const nextPage = Number(formData.currentUmmiPage) || 1;
+    const isAlQuran = isUmmiAlQuranLevel(nextJilid);
+    const nextSurahAyah = (formData.currentUmmiSurahAyah || '').trim() || 'Al-Fatihah : 1-7';
     const studentToSave: Student = {
       ...(editingStudent || {
         id: 'std-' + Date.now(),
@@ -402,7 +413,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       targetJuz: Number(formData.targetJuz) || 4.0,
       currentUmmiJilid: nextJilid,
       currentUmmiPage: nextPage,
-      raportUmmiCapaian: nextJilid !== '-' ? `${nextJilid} halaman ${nextPage}` : '-'
+      currentUmmiSurahAyah: isAlQuran ? nextSurahAyah : formData.currentUmmiSurahAyah,
+      raportUmmiCapaian: nextJilid !== '-' ? formatUmmiRaportCapaian(nextJilid, nextPage, nextSurahAyah) : '-'
     } as Student;
 
     storageService.saveStudent(studentToSave);
@@ -923,7 +935,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                                   ) : (
                                     <span className="font-bold text-slate-800 flex items-center gap-1">
                                       <BookMarked className="w-3 h-3 text-[#1E293B]" />
-                                      {std.currentUmmiJilid} (Hal. {std.currentUmmiPage})
+                                      {getStudentUmmiFullCapaian(std)}
                                     </span>
                                   )}
                                 </div>
@@ -1169,7 +1181,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                       ) : (
                         <span className="font-bold text-slate-800 flex items-center gap-1">
                           <BookMarked className="w-3 h-3 text-[#1E293B]" />
-                          {std.currentUmmiJilid} (Hal. {std.currentUmmiPage})
+                          {getStudentUmmiFullCapaian(std)}
                         </span>
                       )}
                     </div>
@@ -1497,15 +1509,69 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                       - (Kelas 8/9 Tidak Masuk Jilid Ummi)
                     </div>
                   ) : (
-                    <select
-                      value={formData.currentUmmiJilid}
-                      onChange={(e) => setFormData({ ...formData, currentUmmiJilid: e.target.value })}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 font-semibold focus:ring-2 focus:ring-[#D4AF37] focus:outline-none"
-                    >
-                      {UMMI_JILIDS.map(j => (
-                        <option key={j} value={j}>{j}</option>
-                      ))}
-                    </select>
+                    <div className="space-y-1.5">
+                      <select
+                        value={formData.currentUmmiJilid}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setFormData({
+                            ...formData,
+                            currentUmmiJilid: val,
+                            ...(isUmmiAlQuranLevel(val) && !formData.currentUmmiSurahAyah
+                              ? { currentUmmiSurahAyah: getStudentUmmiSurahAyah(editingStudent) || 'Al-Fatihah : 1-7' }
+                              : {})
+                          });
+                        }}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 font-semibold focus:ring-2 focus:ring-[#D4AF37] focus:outline-none"
+                      >
+                        {UMMI_JILIDS.map(j => (
+                          <option key={j} value={j}>{j}</option>
+                        ))}
+                      </select>
+
+                      {isUmmiAlQuranLevel(formData.currentUmmiJilid) ? (
+                        <div className="flex items-center gap-1.5 bg-emerald-50 p-1.5 rounded-lg border border-emerald-200">
+                          <select
+                            value=""
+                            onChange={(e) => {
+                              const sObj = SURAH_LIST.find(s => s.number === Number(e.target.value));
+                              if (sObj) {
+                                setFormData({
+                                  ...formData,
+                                  currentUmmiSurahAyah: `${sObj.name} : 1-${Math.min(10, sObj.totalAyahs)}`
+                                });
+                              }
+                            }}
+                            className="w-24 bg-white border border-emerald-300 rounded px-1.5 py-1 text-[10px] font-semibold"
+                            title="Pilih Surat cepat"
+                          >
+                            <option value="">Surat...</option>
+                            {SURAH_LIST.map(s => (
+                              <option key={s.number} value={s.number}>{s.number}. {s.name}</option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            value={formData.currentUmmiSurahAyah || ''}
+                            onChange={(e) => setFormData({ ...formData, currentUmmiSurahAyah: e.target.value })}
+                            placeholder="Al-Baqarah : 1-25"
+                            className="flex-1 bg-white border border-emerald-300 rounded px-2 py-1 text-[11px] font-bold text-slate-900"
+                          />
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2 bg-slate-50 p-1.5 rounded-lg border border-slate-200">
+                          <span className="text-[11px] font-bold text-slate-600">Halaman:</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={604}
+                            value={formData.currentUmmiPage || 1}
+                            onChange={(e) => setFormData({ ...formData, currentUmmiPage: Math.max(1, Number(e.target.value) || 1) })}
+                            className="w-20 bg-white border border-slate-300 rounded px-2 py-1 text-[11px] font-bold text-center"
+                          />
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>

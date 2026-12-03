@@ -525,10 +525,13 @@ export const ExamScoringAndCertificate: React.FC<ExamScoringAndCertificateProps>
     ) {
       const std = students.find(s => s.id === targetPart.studentId);
       if (std) {
+        const isAlQuranPromo = promotedToJilid.toLowerCase().includes('qur');
         storageService.saveStudent({
           ...std,
           currentUmmiJilid: promotedToJilid,
           currentUmmiPage: 1,
+          currentUmmiSurahAyah: isAlQuranPromo ? (std.currentUmmiSurahAyah || 'Al-Fatihah : 1-7') : std.currentUmmiSurahAyah,
+          raportUmmiCapaian: isAlQuranPromo ? `Al-Qur'an — ${std.currentUmmiSurahAyah || 'Al-Fatihah : 1-7'}` : `${promotedToJilid} halaman 1`,
           raportUmmiNilai: liveAverage,
           raportUmmiPredikat: liveEvaluation.predicate
         });
