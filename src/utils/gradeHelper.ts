@@ -104,6 +104,29 @@ export function isClass7Bto7E(
 }
 
 /**
+ * Memeriksa apakah suatu kelas atau santri berada di Kelas 7A, 8A, atau 9A
+ */
+export function isClassA789(
+  student?: Student | null,
+  classes?: ClassItem[],
+  studentClass?: ClassItem | null
+): boolean {
+  const cls =
+    studentClass ||
+    (student && classes ? classes.find(c => c.id === student.classId) : null);
+
+  const candidates = [
+    cls?.name || '',
+    cls?.id || '',
+    student?.classId || ''
+  ];
+
+  // Cocokkan kelas 7A, 8A, 9A atau VII A, VIII A, IX A
+  const regexA789 = /(?:^|[^0-9a-z])(?:7|8|9|vii|viii|ix)\s*[-.]?\s*a(?:$|[^a-z0-9])/i;
+  return candidates.some(str => regexA789.test(String(str || '').trim()));
+}
+
+/**
  * Mengecek apakah nilai target hafalan raport masih berupa nilai default lama
  * yang perlu disesuaikan ke target standar Term 1 Kelas 7B-7E ("Al-Kautsar : 3")
  */

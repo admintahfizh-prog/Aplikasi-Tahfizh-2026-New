@@ -79,6 +79,8 @@ export interface Student {
   raportSakit?: number;
   raportIzin?: number;
   raportAlpha?: number;
+  raportJumlahHafalan?: string;
+  raportKeteranganTahfizh?: string;
   targetSuratAyat?: string;
   photo: string;
   entryYear: string;

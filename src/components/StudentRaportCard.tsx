@@ -29,7 +29,7 @@ import { Student, Teacher, ClassItem, MemorizationRecord, UmmiRecord, AppSetting
 import { storageService } from '../services/storageService';
 import { LogoAlAzhar } from './LogoAlAzhar';
 import html2pdf from 'html2pdf.js';
-import { isGrade8or9Student, isClass7Bto7E, resolveRaportTargetHafalan } from '../utils/gradeHelper';
+import { isGrade8or9Student, isClass7Bto7E, isClassA789, resolveRaportTargetHafalan } from '../utils/gradeHelper';
 import { getGradeFromScore, GRADE_CONVERSION_TABLE, GradeLetter } from '../utils/gradeConversion';
 import { SURAH_LIST } from '../data/quranData';
 import {
@@ -115,13 +115,27 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
   );
 
   // Tahfizh Progress
+  const isKelasA789 = isClassA789(student, classes, studentClass);
+  const getDefaultJumlahHafalan = (s: Student) => {
+    if (s.raportJumlahHafalan !== undefined && s.raportJumlahHafalan.trim() !== '') {
+      return s.raportJumlahHafalan;
+    }
+    const juzVal = Number(s.totalJuzHafal || 0);
+    return juzVal > 0 ? `${juzVal} Juz` : '0 Juz';
+  };
+
   const [suratAyatCapaian, setSuratAyatCapaian] = useState<string>(
     student.lastHafalan && student.lastHafalan !== '-' ? student.lastHafalan : 'Al-Muzzammil : 9'
   );
   const [targetSuratAyat, setTargetSuratAyat] = useState<string>(
     resolveRaportTargetHafalan(student, classes, studentClass, 'TENGAH SEMESTER 1')
   );
-  const [keteranganTahfizh, setKeteranganTahfizh] = useState<string>('Tercapai / Sesuai Target');
+  const [keteranganTahfizh, setKeteranganTahfizh] = useState<string>(
+    student.raportKeteranganTahfizh || 'Tercapai / Sesuai Target'
+  );
+  const [jumlahHafalanText, setJumlahHafalanText] = useState<string>(
+    getDefaultJumlahHafalan(student)
+  );
 
   // Attendance / Disiplin
   const initialAttCounts = storageService.getAttendanceCounts(student.id);
@@ -380,6 +394,8 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
     setSuratAyatCapaian(student.lastHafalan && student.lastHafalan !== '-' ? student.lastHafalan : 'Al-Muzzammil : 9');
     setTargetSuratAyat(resolveRaportTargetHafalan(student, classes, studentClass, periodTitle));
     setHalaqahType(student.raportHalaqahType || normalizeHalaqah(student.program));
+    setKeteranganTahfizh(student.raportKeteranganTahfizh || 'Tercapai / Sesuai Target');
+    setJumlahHafalanText(getDefaultJumlahHafalan(student));
 
     // 3. Nama di catatan raport disesuaikan dengan nama lengkap santri
     setTeacherNotes(formatPersonalizedNotes(student.raportNotes, student));
@@ -389,7 +405,37 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
     setSakitCount(student.raportSakit !== undefined ? student.raportSakit : attCounts.sakit);
     setIzinCount(student.raportIzin !== undefined ? student.raportIzin : attCounts.izin);
     setAlphaCount(student.raportAlpha !== undefined ? student.raportAlpha : attCounts.alfa);
-  }, [student.id, student.name, student.classId, student.raportTargetHafalan, student.targetSuratAyat, student.currentUmmiJilid, student.currentUmmiPage, student.currentUmmiSurahAyah, student.raportUmmiCapaian, student.raportUmmiNilai, studentClass?.id, studentClass?.name, periodTitle, latestUmmiRecord?.id, latestUmmiRecord?.jilid, latestUmmiRecord?.page, latestUmmiRecord?.tilawahRange, latestUmmiRecord?.surahName, latestUmmiRecord?.score]);
+  }, [student.id, student.name, student.classId, student.raportTargetHafalan, student.targetSuratAyat, student.raportJumlahHafalan, student.raportKeteranganTahfizh, student.totalJuzHafal, student.currentUmmiJilid, student.currentUmmiPage, student.currentUmmiSurahAyah, student.raportUmmiCapaian, student.raportUmmiNilai, studentClass?.id, studentClass?.name, periodTitle, latestUmmiRecord?.id, latestUmmiRecord?.jilid, latestUmmiRecord?.page, latestUmmiRecord?.tilawahRange, latestUmmiRecord?.surahName, latestUmmiRecord?.score]);
+
+  // Quick-save helper for immediate Jumlah Hafalan / Keterangan Tahfizh persistence
+  const persistTahfizhColumnChange = (nextJumlahHafalan: string, nextKeterangan: string) => {
+    const finalName = studentNameInput.trim() || student.name;
+    const updatedStudent: Student = {
+      ...student,
+      name: finalName,
+      program: halaqahType,
+      targetSuratAyat: targetSuratAyat.trim(),
+      raportTargetHafalan: targetSuratAyat.trim(),
+      raportHalaqahType: halaqahType,
+      lastHafalan: suratAyatCapaian.trim(),
+      raportJumlahHafalan: nextJumlahHafalan.trim(),
+      raportKeteranganTahfizh: nextKeterangan.trim(),
+      raportNotes: teacherNotes.trim(),
+      raportUmmiCapaian: ummiCapaianDescription.trim(),
+      raportUmmiNilai: ummiNilaiScore.trim(),
+      raportAlpha: alphaCount,
+      raportIzin: izinCount,
+      raportSakit: sakitCount
+    };
+    storageService.saveStudent(updatedStudent);
+    onUpdateStudent?.(updatedStudent);
+    setSaveSuccessMessage(
+      isKelasA789
+        ? `Jumlah Hafalan (${nextJumlahHafalan.trim() || '-'}) berhasil disimpan!`
+        : `Keterangan capaian (${nextKeterangan.trim() || '-'}) berhasil disimpan!`
+    );
+    setTimeout(() => setSaveSuccessMessage(''), 3500);
+  };
 
   // Quick-save helper for immediate Ummi Jilid / Page / Tilawah / Nilai persistence
   const persistUmmiQuickChange = (newDesc: string, newNilai: string) => {
@@ -405,6 +451,8 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
       raportTargetHafalan: targetSuratAyat.trim(),
       raportHalaqahType: halaqahType,
       lastHafalan: suratAyatCapaian.trim(),
+      raportJumlahHafalan: jumlahHafalanText.trim(),
+      raportKeteranganTahfizh: keteranganTahfizh.trim(),
       raportNotes: teacherNotes.trim(),
       currentUmmiJilid: is89 ? '-' : parsedUmmi.jilid,
       currentUmmiPage: is89 ? 0 : parsedUmmi.page,
@@ -438,6 +486,8 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
       raportTargetHafalan: targetSuratAyat.trim(),
       raportHalaqahType: halaqahType,
       lastHafalan: suratAyatCapaian.trim(),
+      raportJumlahHafalan: jumlahHafalanText.trim(),
+      raportKeteranganTahfizh: keteranganTahfizh.trim(),
       raportNotes: teacherNotes.trim(),
       currentUmmiJilid: is89 ? '-' : parsedUmmi.jilid,
       currentUmmiPage: is89 ? 0 : parsedUmmi.page,
@@ -809,6 +859,10 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
             noPrintEls.forEach((el) => {
               (el as HTMLElement).style.display = 'none';
             });
+            const printOnlyInlineEls = clonedDoc.querySelectorAll('.print-only-inline');
+            printOnlyInlineEls.forEach((el) => {
+              (el as HTMLElement).style.display = 'inline';
+            });
           }
         },
         jsPDF: {
@@ -881,6 +935,9 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
             .no-print {
               display: none !important;
             }
+            .print-only-inline {
+              display: inline !important;
+            }
           </style>
         </head>
         <body>
@@ -927,7 +984,7 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
       `*NIS/NISN:* ${student.nis} / ${student.nisn}\n` +
       `*Kelas:* ${studentClass?.name || '8 E'}\n` +
       `*Halaqah:* ${halaqahType}\n\n` +
-      `*I. Ketercapaian Tahfizh:* ${suratAyatCapaian} (Target: ${targetSuratAyat})\n` +
+      `*I. Ketercapaian Tahfizh:* ${suratAyatCapaian} (Target: ${targetSuratAyat}${isKelasA789 ? ` | Jumlah Hafalan: ${jumlahHafalanText || '-'}` : ''})\n` +
       (isGrade8or9 
         ? `*II. Status Pembelajaran UMMI:* Tidak Mengikuti (Khusus Kelas 7)\n`
         : `*II. Capaian UMMI:* ${ummiCapaianDescription} (Nilai: ${ummiNilaiScore || '-'})\n`) +
@@ -1326,8 +1383,8 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
             </div>
           </div>
 
-          {/* Row 2: Target & Ketidakhadiran */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+          {/* Row 2: Target, Jumlah Hafalan / Keterangan, & Ketidakhadiran */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="block font-bold text-slate-700">Target Hafalan:</label>
@@ -1349,6 +1406,8 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
                     targetSuratAyat: targetSuratAyat.trim(),
                     raportTargetHafalan: targetSuratAyat.trim(),
                     lastHafalan: suratAyatCapaian.trim(),
+                    raportJumlahHafalan: jumlahHafalanText.trim(),
+                    raportKeteranganTahfizh: keteranganTahfizh.trim(),
                     raportNotes: teacherNotes.trim(),
                     raportUmmiCapaian: ummiCapaianDescription.trim(),
                     raportUmmiNilai: ummiNilaiScore.trim(),
@@ -1375,6 +1434,8 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
                       targetSuratAyat: nextTarget,
                       raportTargetHafalan: nextTarget,
                       lastHafalan: suratAyatCapaian.trim(),
+                      raportJumlahHafalan: jumlahHafalanText.trim(),
+                      raportKeteranganTahfizh: keteranganTahfizh.trim(),
                       raportNotes: teacherNotes.trim(),
                       raportUmmiCapaian: ummiCapaianDescription.trim(),
                       raportUmmiNilai: ummiNilaiScore.trim(),
@@ -1411,6 +1472,52 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
                 </button>
               </div>
             </div>
+
+            {isKelasA789 ? (
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-bold text-slate-700">Jumlah Hafalan:</label>
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
+                    Khusus 7A/8A/9A
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  value={jumlahHafalanText}
+                  onChange={(e) => setJumlahHafalanText(e.target.value)}
+                  onBlur={() => persistTahfizhColumnChange(jumlahHafalanText, keteranganTahfizh)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      persistTahfizhColumnChange(jumlahHafalanText, keteranganTahfizh);
+                    }
+                  }}
+                  placeholder="Contoh: 2 Juz / Juz 30 & 29"
+                  className="w-full p-2 bg-white border border-amber-400 rounded-lg font-bold text-slate-900 focus:ring-2 focus:ring-amber-500"
+                />
+                <span className="text-[10px] text-amber-800 mt-0.5 block">
+                  Menggantikan kolom Keterangan pada raport kelas {studentClass?.name || 'A'}.
+                </span>
+              </div>
+            ) : (
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Keterangan Capaian:</label>
+                <input
+                  type="text"
+                  value={keteranganTahfizh}
+                  onChange={(e) => setKeteranganTahfizh(e.target.value)}
+                  onBlur={() => persistTahfizhColumnChange(jumlahHafalanText, keteranganTahfizh)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      persistTahfizhColumnChange(jumlahHafalanText, keteranganTahfizh);
+                    }
+                  }}
+                  placeholder="Contoh: Tercapai / Sesuai Target"
+                  className="w-full p-2 bg-white border border-slate-300 rounded-lg font-semibold focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+            )}
 
             <div>
               <label className="block font-bold text-slate-700 mb-1">Alpha (A):</label>
@@ -2255,14 +2362,40 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
                       <tr className="bg-white border-b border-slate-900 text-slate-900 font-bold">
                         <th className="py-2 px-3 border-r border-slate-900 w-1/3">Surat / Ayat</th>
                         <th className="py-2 px-3 border-r border-slate-900 w-1/3">Target</th>
-                        <th className="py-2 px-3 w-1/3">Keterangan</th>
+                        <th className="py-2 px-3 w-1/3">{isKelasA789 ? 'Jumlah Hafalan' : 'Keterangan'}</th>
                       </tr>
                     </thead>
                     <tbody>
                       <tr className="border-b border-slate-900">
                         <td className="py-2.5 px-3 border-r border-slate-900 font-semibold">{suratAyatCapaian}</td>
                         <td className="py-2.5 px-3 border-r border-slate-900 font-semibold">{targetSuratAyat}</td>
-                        <td className="py-2.5 px-3 font-semibold text-slate-800">{keteranganTahfizh}</td>
+                        <td className="py-2.5 px-3 font-semibold text-slate-800">
+                          {isKelasA789 ? (
+                            !isWali ? (
+                              <>
+                                <input
+                                  type="text"
+                                  value={jumlahHafalanText}
+                                  onChange={(e) => setJumlahHafalanText(e.target.value)}
+                                  onBlur={() => persistTahfizhColumnChange(jumlahHafalanText, keteranganTahfizh)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.currentTarget.blur();
+                                    }
+                                  }}
+                                  placeholder="Input jumlah hafalan..."
+                                  title="Klik untuk input/edit manual Jumlah Hafalan (Khusus 7A, 8A, 9A)"
+                                  className="no-print w-full text-center font-semibold text-slate-800 bg-transparent hover:bg-amber-50/70 focus:bg-amber-50 border border-dashed border-transparent hover:border-amber-300 focus:border-amber-500 rounded px-1.5 py-0.5 focus:outline-none transition"
+                                />
+                                <span className="hidden print:inline print-only-inline">{jumlahHafalanText || '-'}</span>
+                              </>
+                            ) : (
+                              <span>{jumlahHafalanText || '-'}</span>
+                            )
+                          ) : (
+                            <span>{keteranganTahfizh}</span>
+                          )}
+                        </td>
                       </tr>
                     </tbody>
                   </table>
@@ -2516,14 +2649,40 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
                       <tr className="bg-white border-b border-slate-900 text-slate-900 font-bold">
                         <th className="py-2 px-3 border-r border-slate-900 w-1/3">Surat / Ayat</th>
                         <th className="py-2 px-3 border-r border-slate-900 w-1/3">Target</th>
-                        <th className="py-2 px-3 w-1/3">Keterangan</th>
+                        <th className="py-2 px-3 w-1/3">{isKelasA789 ? 'Jumlah Hafalan' : 'Keterangan'}</th>
                       </tr>
                     </thead>
                     <tbody>
                       <tr className="border-b border-slate-900">
                         <td className="py-2.5 px-3 border-r border-slate-900 font-semibold">{suratAyatCapaian}</td>
                         <td className="py-2.5 px-3 border-r border-slate-900 font-semibold">{targetSuratAyat}</td>
-                        <td className="py-2.5 px-3 font-semibold text-slate-800">{keteranganTahfizh}</td>
+                        <td className="py-2.5 px-3 font-semibold text-slate-800">
+                          {isKelasA789 ? (
+                            !isWali ? (
+                              <>
+                                <input
+                                  type="text"
+                                  value={jumlahHafalanText}
+                                  onChange={(e) => setJumlahHafalanText(e.target.value)}
+                                  onBlur={() => persistTahfizhColumnChange(jumlahHafalanText, keteranganTahfizh)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.currentTarget.blur();
+                                    }
+                                  }}
+                                  placeholder="Input jumlah hafalan..."
+                                  title="Klik untuk input/edit manual Jumlah Hafalan (Khusus 7A, 8A, 9A)"
+                                  className="no-print w-full text-center font-semibold text-slate-800 bg-transparent hover:bg-amber-50/70 focus:bg-amber-50 border border-dashed border-transparent hover:border-amber-300 focus:border-amber-500 rounded px-1.5 py-0.5 focus:outline-none transition"
+                                />
+                                <span className="hidden print:inline print-only-inline">{jumlahHafalanText || '-'}</span>
+                              </>
+                            ) : (
+                              <span>{jumlahHafalanText || '-'}</span>
+                            )
+                          ) : (
+                            <span>{keteranganTahfizh}</span>
+                          )}
+                        </td>
                       </tr>
                     </tbody>
                   </table>

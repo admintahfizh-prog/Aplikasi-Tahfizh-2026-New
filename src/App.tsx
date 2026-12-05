@@ -549,6 +549,8 @@ export default function App() {
             <ScoresView
               students={students}
               records={records}
+              ummiRecords={ummiRecords}
+              classes={classes}
               teachers={teachers}
               onOpenStudentDetail={handleOpenStudentDetail}
               onOpenDailyInputWithStudent={handleOpenDailyInput}
