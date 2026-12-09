@@ -932,6 +932,11 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
               margin: 0 auto !important;
               box-shadow: none !important;
             }
+            .raport-signature-grid {
+              display: grid !important;
+              grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+              width: 100% !important;
+            }
             .no-print {
               display: none !important;
             }
@@ -2522,10 +2527,13 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
                 </div>
 
                 {/* TANDA TANGAN FORMAT 2: KEPALA SEKOLAH (KIRI) & WALI KELAS (KANAN) */}
-                <div className="pt-3.5 grid grid-cols-2 text-center text-[12.5px]">
+                <div
+                  className="raport-signature-grid pt-2.5 grid grid-cols-2 gap-4 text-center text-[12.5px] items-start"
+                  style={{ display: 'grid', gridTemplateColumns: '1fr 1fr' }}
+                >
                   {/* Left Signature: Kepala Sekolah (Sesuai PDF) */}
-                  <div className="flex flex-col items-center justify-between min-h-[110px]">
-                    <div>
+                  <div className="flex flex-col items-center justify-between min-h-[108px]">
+                    <div className="min-h-[38px] flex flex-col justify-start">
                       <p className="text-slate-800">Mengetahui,</p>
                       <p className="font-bold text-slate-950 uppercase">
                         KEPALA SMP ISLAM AL AZHAR 21 SUKOHARJO
@@ -2533,13 +2541,13 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
                     </div>
                     
                     {/* Online Digital Signature Kepala Sekolah */}
-                    <div className="relative w-full flex flex-col items-center justify-center my-0.5">
+                    <div className="relative w-full h-16 flex flex-col items-center justify-center my-0.5">
                       {headmasterSignatureUrl ? (
                         <div className="relative group flex items-center justify-center">
                           <img
                             src={headmasterSignatureUrl}
                             alt="Tanda Tangan Kepala Sekolah"
-                            className="h-14 sm:h-16 max-w-[140px] object-contain select-none -mb-3 relative z-10"
+                            className="h-16 max-w-[145px] object-contain select-none -mb-2.5 relative z-10"
                           />
                           <button
                             type="button"
@@ -2577,8 +2585,8 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
                   </div>
 
                   {/* Right Signature: Wali Kelas (Sesuai PDF) */}
-                  <div className="flex flex-col items-center justify-between min-h-[110px]">
-                    <div>
+                  <div className="flex flex-col items-center justify-between min-h-[108px]">
+                    <div className="min-h-[38px] flex flex-col justify-start">
                       <p className="text-slate-800">{cityDate}</p>
                       <p className="font-bold text-slate-950">
                         Wali Kelas {studentClass?.name || '8A'}
@@ -2586,13 +2594,13 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
                     </div>
                     
                     {/* Online Digital Signature Wali Kelas */}
-                    <div className="relative w-full flex flex-col items-center justify-center my-0.5">
+                    <div className="relative w-full h-16 flex flex-col items-center justify-center my-0.5">
                       {waliKelasSignatureUrl ? (
                         <div className="relative group flex items-center justify-center">
                           <img
                             src={waliKelasSignatureUrl}
                             alt="Tanda Tangan Wali Kelas"
-                            className="h-14 sm:h-16 max-w-[140px] object-contain select-none -mb-3 relative z-10"
+                            className="h-16 max-w-[145px] object-contain select-none -mb-2.5 relative z-10"
                           />
                           <button
                             type="button"
@@ -2790,10 +2798,13 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
                 </div>
 
                 {/* TANDA TANGAN FORMAT 1: KEPALA SEKOLAH & KOORDINATOR TAHFIZH */}
-                <div className="pt-4 grid grid-cols-2 text-center text-[12.5px]">
+                <div
+                  className="raport-signature-grid pt-2.5 grid grid-cols-2 gap-4 text-center text-[12.5px] items-start"
+                  style={{ display: 'grid', gridTemplateColumns: '1fr 1fr' }}
+                >
                   {/* Left Signature: Kepala Sekolah */}
-                  <div className="flex flex-col items-center justify-between min-h-[112px]">
-                    <div>
+                  <div className="flex flex-col items-center justify-between min-h-[108px]">
+                    <div className="min-h-[38px] flex flex-col justify-start">
                       <p className="text-slate-800">Mengetahui,</p>
                       <p className="font-bold text-slate-950">
                         Kepala SMP Islam Al Azhar 21
@@ -2801,13 +2812,13 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
                     </div>
                     
                     {/* Online Digital Signature Kepala Sekolah */}
-                    <div className="relative w-full flex flex-col items-center justify-center my-0.5">
+                    <div className="relative w-full h-16 flex flex-col items-center justify-center my-0.5">
                       {headmasterSignatureUrl ? (
                         <div className="relative group flex items-center justify-center">
                           <img
                             src={headmasterSignatureUrl}
                             alt="Tanda Tangan Kepala Sekolah"
-                            className="h-14 sm:h-16 max-w-[140px] object-contain select-none -mb-3 relative z-10"
+                            className="h-16 max-w-[145px] object-contain select-none -mb-2.5 relative z-10"
                           />
                           <button
                             type="button"
@@ -2845,8 +2856,8 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
                   </div>
 
                   {/* Right Signature: Koordinator Tahfizh */}
-                  <div className="flex flex-col items-center justify-between min-h-[112px]">
-                    <div>
+                  <div className="flex flex-col items-center justify-between min-h-[108px]">
+                    <div className="min-h-[38px] flex flex-col justify-start">
                       <p className="text-slate-800">{cityDate}</p>
                       <p className="font-bold text-slate-950">
                         Koordinator Tahfizh
@@ -2854,13 +2865,13 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
                     </div>
                     
                     {/* Online Digital Signature Koordinator Tahfizh */}
-                    <div className="relative w-full flex flex-col items-center justify-center my-0.5">
+                    <div className="relative w-full h-16 flex flex-col items-center justify-center my-0.5">
                       {tahfizhCoordinatorSignatureUrl ? (
                         <div className="relative group flex items-center justify-center">
                           <img
                             src={tahfizhCoordinatorSignatureUrl}
                             alt="Tanda Tangan Koordinator Tahfizh"
-                            className="h-14 sm:h-16 max-w-[140px] object-contain select-none -mb-3 relative z-10"
+                            className="h-16 max-w-[145px] object-contain select-none -mb-2.5 relative z-10"
                           />
                           <button
                             type="button"

@@ -70,13 +70,13 @@
   .raport-sheet {
     box-sizing: border-box !important;
     position: relative !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    height: calc(330mm - 12mm) !important;
-    min-height: calc(330mm - 12mm) !important;
-    max-height: calc(330mm - 12mm) !important;
+    width: 215mm !important;
+    max-width: 215mm !important;
+    height: 320mm !important;
+    min-height: 320mm !important;
+    max-height: 322mm !important;
     margin: 0 auto !important;
-    padding: 21mm 18mm 14mm 18mm !important;
+    padding: 16mm 18mm 14mm 18mm !important;
     border: none !important;
     box-shadow: none !important;
     overflow: hidden !important;
@@ -135,15 +135,12 @@
     print-color-adjust: exact !important;
   }
 
-  /* Reset all container layouts so no grid/flex/overflow confines the sheet */
+  /* Reset outer app container layouts so scroll/sidebar wrappers don't clip sheets,
+     without breaking internal grids/flex layouts inside printable sheets */
   #root,
   main,
-  .flex-1,
-  .grid,
-  .lg\:col-span-12,
-  .lg\:col-span-8,
-  .lg\:col-span-4,
-  .col-span-8,
+  #root > div,
+  #root > div > div,
   .overflow-x-auto {
     display: block !important;
     width: 100% !important;
@@ -154,6 +151,17 @@
     overflow: visible !important;
     border: none !important;
     box-shadow: none !important;
+  }
+
+  /* Keep 2-column signature & info grids strictly side-by-side when printing */
+  .raport-sheet .grid-cols-2,
+  .surat-sheet .grid-cols-2,
+  .form1-sheet .grid-cols-2,
+  .monthly-recap-print-sheet .grid-cols-2,
+  .raport-signature-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    width: 100% !important;
   }
 
   /* Surat Undangan Wali Murid strictly matches Folio / F4 (215mm x 330mm) */
