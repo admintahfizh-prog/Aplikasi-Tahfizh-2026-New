@@ -131,8 +131,9 @@ export function isClassA789(
  * yang perlu disesuaikan ke target standar Term 1 Kelas 7B-7E ("Al-Kautsar : 3")
  */
 export function isLegacyDefaultRaportTarget(val?: string): boolean {
-  if (!val || !val.trim()) return true;
-  const v = val.trim().toLowerCase();
+  const str = val !== undefined && val !== null ? String(val).trim() : '';
+  if (!str) return true;
+  const v = str.toLowerCase();
   if (v === "al-a'raf : 2" || v === "al-a'raf: 2" || v === 'al-araf : 2' || v === 'al-araf: 2') return true;
   if (/^target\s+\d+(\.\d+)?\s*juz$/i.test(v)) return true;
   if (/^\d+(\.\d+)?\s*juz$/i.test(v)) return true;
@@ -160,7 +161,7 @@ export function resolveRaportTargetHafalan(
   const in7Bto7E = isClass7Bto7E(student, classes, studentClass);
 
   if (in7Bto7E && isTerm1) {
-    const saved = (student.raportTargetHafalan || student.targetSuratAyat || '').trim();
+    const saved = String(student.raportTargetHafalan ?? student.targetSuratAyat ?? '').trim();
     if (!saved || isLegacyDefaultRaportTarget(saved)) {
       return 'Al-Kautsar : 3';
     }
@@ -168,8 +169,8 @@ export function resolveRaportTargetHafalan(
   }
 
   return (
-    student.raportTargetHafalan ||
-    student.targetSuratAyat ||
+    String(student.raportTargetHafalan ?? '').trim() ||
+    String(student.targetSuratAyat ?? '').trim() ||
     (student.targetJuz ? `Target ${student.targetJuz} Juz` : "Al-A'raf : 2")
   );
 }

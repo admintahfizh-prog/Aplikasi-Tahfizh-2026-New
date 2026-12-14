@@ -111,27 +111,32 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
   };
 
   const [halaqahType, setHalaqahType] = useState<string>(
-    student.raportHalaqahType || normalizeHalaqah(student.program)
+    String(student.raportHalaqahType || normalizeHalaqah(student.program))
   );
 
   // Tahfizh Progress
   const isKelasA789 = isClassA789(student, classes, studentClass);
   const getDefaultJumlahHafalan = (s: Student) => {
-    if (s.raportJumlahHafalan !== undefined && s.raportJumlahHafalan.trim() !== '') {
-      return s.raportJumlahHafalan;
+    const rawHafalan = s.raportJumlahHafalan !== undefined && s.raportJumlahHafalan !== null ? String(s.raportJumlahHafalan).trim() : '';
+    if (rawHafalan !== '') {
+      return rawHafalan;
     }
     const juzVal = Number(s.totalJuzHafal || 0);
     return juzVal > 0 ? `${juzVal} Juz` : '0 Juz';
   };
 
   const [suratAyatCapaian, setSuratAyatCapaian] = useState<string>(
-    student.lastHafalan && student.lastHafalan !== '-' ? student.lastHafalan : 'Al-Muzzammil : 9'
+    student.lastHafalan && String(student.lastHafalan).trim() !== '-' && String(student.lastHafalan).trim() !== ''
+      ? String(student.lastHafalan)
+      : 'Al-Muzzammil : 9'
   );
   const [targetSuratAyat, setTargetSuratAyat] = useState<string>(
-    resolveRaportTargetHafalan(student, classes, studentClass, 'TENGAH SEMESTER 1')
+    String(resolveRaportTargetHafalan(student, classes, studentClass, 'TENGAH SEMESTER 1') ?? '')
   );
   const [keteranganTahfizh, setKeteranganTahfizh] = useState<string>(
-    student.raportKeteranganTahfizh || 'Tercapai / Sesuai Target'
+    student.raportKeteranganTahfizh !== undefined && student.raportKeteranganTahfizh !== null && String(student.raportKeteranganTahfizh).trim() !== ''
+      ? String(student.raportKeteranganTahfizh)
+      : 'Tercapai / Sesuai Target'
   );
   const [jumlahHafalanText, setJumlahHafalanText] = useState<string>(
     getDefaultJumlahHafalan(student)
@@ -266,21 +271,23 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
     if (isGrade8or9Student(std, classes)) {
       return '- (Tidak Mengikuti Ummi)';
     }
-    if (std.currentUmmiJilid && std.currentUmmiJilid !== '-') {
-      if (isUmmiAlQuranLevel(std.currentUmmiJilid)) {
+    const savedCapaian = std.raportUmmiCapaian !== undefined && std.raportUmmiCapaian !== null ? String(std.raportUmmiCapaian).trim() : '';
+    const currentJilid = std.currentUmmiJilid !== undefined && std.currentUmmiJilid !== null ? String(std.currentUmmiJilid).trim() : '';
+    if (currentJilid && currentJilid !== '-') {
+      if (isUmmiAlQuranLevel(currentJilid)) {
         const surahAyah = getStudentUmmiSurahAyah(std, rec);
         return formatUmmiRaportCapaian("Al-Qur'an", undefined, surahAyah);
       }
-      if (std.raportUmmiCapaian && std.raportUmmiCapaian.trim() !== '') {
-        const parsedCapaian = parseUmmiCapaian(std.raportUmmiCapaian, std.currentUmmiJilid, std.currentUmmiPage, std.currentUmmiSurahAyah);
-        if (parsedCapaian.jilid.toLowerCase() === std.currentUmmiJilid.toLowerCase()) {
-          return std.raportUmmiCapaian;
+      if (savedCapaian !== '') {
+        const parsedCapaian = parseUmmiCapaian(savedCapaian, currentJilid, std.currentUmmiPage, std.currentUmmiSurahAyah);
+        if (parsedCapaian.jilid.toLowerCase() === currentJilid.toLowerCase()) {
+          return savedCapaian;
         }
       }
-      return `${std.currentUmmiJilid} halaman ${std.currentUmmiPage || 1}`;
+      return `${currentJilid} halaman ${std.currentUmmiPage || 1}`;
     }
-    if (std.raportUmmiCapaian && std.raportUmmiCapaian.trim() !== '') {
-      return std.raportUmmiCapaian;
+    if (savedCapaian !== '') {
+      return savedCapaian;
     }
     if (rec && rec.jilid) {
       if (isUmmiAlQuranLevel(rec.jilid)) {
@@ -297,12 +304,16 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
     if (isGrade8or9Student(std, classes)) {
       return '-';
     }
-    if (std.raportUmmiNilai && std.raportUmmiNilai.trim() !== '') {
-      const num = Number(std.raportUmmiNilai);
+    const rawSavedNilai =
+      std.raportUmmiNilai !== undefined && std.raportUmmiNilai !== null
+        ? String(std.raportUmmiNilai).trim()
+        : '';
+    if (rawSavedNilai !== '') {
+      const num = Number(rawSavedNilai);
       if (!isNaN(num) && num > 0) {
         return getGradeFromScore(num).letter;
       }
-      return std.raportUmmiNilai;
+      return rawSavedNilai;
     }
     if (rec && rec.score !== undefined && rec.score !== null) {
       const num = Number(rec.score);
@@ -331,8 +342,9 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
   // Helper to ensure student name is NOT all capital letters ("tidak kapital semua"),
   // matching Title Case / student data format: e.g. "Afiya Yumna Fajriya"
   const formatStudentDisplayName = (rawName: string) => {
-    if (!rawName) return '';
-    const trimmed = rawName.trim();
+    if (rawName === undefined || rawName === null) return '';
+    const trimmed = String(rawName).trim();
+    if (!trimmed) return '';
     // Jika nama di data tersimpan dalam huruf BESAR SEMUA (misal "AFIYA YUMNA FAJRIYA" atau "AHMAD RAYHAN"),
     // ubah menjadi Title Case agar tidak kapital semua sesuai etika raport resmi Al Azhar
     const isAllUpper = trimmed === trimmed.toUpperCase() && trimmed !== trimmed.toLowerCase();
@@ -364,14 +376,15 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
 
   const formatPersonalizedNotes = (notes: string | undefined, s: Student, nameOverride?: string) => {
     const displayName = formatStudentDisplayName(nameOverride || s.name);
-    if (!notes || notes.trim() === '') {
+    const notesStr = notes !== undefined && notes !== null ? String(notes) : '';
+    if (notesStr.trim() === '') {
       return getDefaultNotesForStudent(s, displayName);
     }
     // Jika catatan menggunakan format default tapi nama santri tidak cocok, perbarui dengan nama santri saat ini
-    if (notes.includes('menunjukkan kedisiplinan dan semangat yang sangat baik dalam halaqah tahfizh') && !notes.includes(displayName)) {
+    if (notesStr.includes('menunjukkan kedisiplinan dan semangat yang sangat baik dalam halaqah tahfizh') && !notesStr.includes(displayName)) {
       return getDefaultNotesForStudent(s, displayName);
     }
-    return notes;
+    return notesStr;
   };
 
   const [teacherNotes, setTeacherNotes] = useState<string>(
@@ -391,10 +404,12 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
     setUmmiNilaiScore(computeUmmiNilai(student, latestUmmiRecord));
     
     // 2. Hafalan & Target
-    setSuratAyatCapaian(student.lastHafalan && student.lastHafalan !== '-' ? student.lastHafalan : 'Al-Muzzammil : 9');
-    setTargetSuratAyat(resolveRaportTargetHafalan(student, classes, studentClass, periodTitle));
-    setHalaqahType(student.raportHalaqahType || normalizeHalaqah(student.program));
-    setKeteranganTahfizh(student.raportKeteranganTahfizh || 'Tercapai / Sesuai Target');
+    const lastHaf = student.lastHafalan !== undefined && student.lastHafalan !== null ? String(student.lastHafalan).trim() : '';
+    setSuratAyatCapaian(lastHaf && lastHaf !== '-' ? lastHaf : 'Al-Muzzammil : 9');
+    setTargetSuratAyat(String(resolveRaportTargetHafalan(student, classes, studentClass, periodTitle) ?? ''));
+    setHalaqahType(String(student.raportHalaqahType || normalizeHalaqah(student.program)));
+    const rawKet = student.raportKeteranganTahfizh !== undefined && student.raportKeteranganTahfizh !== null ? String(student.raportKeteranganTahfizh).trim() : '';
+    setKeteranganTahfizh(rawKet || 'Tercapai / Sesuai Target');
     setJumlahHafalanText(getDefaultJumlahHafalan(student));
 
     // 3. Nama di catatan raport disesuaikan dengan nama lengkap santri
@@ -845,7 +860,7 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
       const filename = `Raport_Tahfizh_${cleanStudentName}_${cleanNis}.pdf`;
 
       const opt = {
-        margin: 0,
+        margin: 5.5,
         filename: filename,
         image: { type: 'jpeg', quality: 0.98 },
         html2canvas: {
@@ -863,6 +878,24 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
             printOnlyInlineEls.forEach((el) => {
               (el as HTMLElement).style.display = 'inline';
             });
+            const sheetEl = clonedDoc.querySelector('.raport-sheet') as HTMLElement | null;
+            if (sheetEl) {
+              sheetEl.style.width = '204mm';
+              sheetEl.style.maxWidth = '204mm';
+              sheetEl.style.height = '318mm';
+              sheetEl.style.minHeight = '318mm';
+              sheetEl.style.maxHeight = '318mm';
+              sheetEl.style.padding = '15mm 17mm 13mm 17mm';
+              sheetEl.style.margin = '0';
+              sheetEl.style.boxShadow = 'none';
+            }
+            const innerEl = clonedDoc.querySelector('.raport-inner-content') as HTMLElement | null;
+            if (innerEl) {
+              innerEl.style.height = '100%';
+              innerEl.style.display = 'flex';
+              innerEl.style.flexDirection = 'column';
+              innerEl.style.justifyContent = 'space-between';
+            }
           }
         },
         jsPDF: {
@@ -920,17 +953,52 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
           <style>
             @page {
               size: 215mm 330mm;
-              margin: 4mm 5mm 4mm 5mm;
+              margin: 5.5mm;
             }
-            body {
+            html, body {
+              width: 100%;
+              height: auto;
               margin: 0;
               padding: 0;
               background: #ffffff;
               font-family: 'Times New Roman', Times, serif;
             }
             .raport-sheet {
+              box-sizing: border-box !important;
+              width: 215mm !important;
+              max-width: 100% !important;
+              height: 319mm !important;
+              min-height: 319mm !important;
+              max-height: 319mm !important;
               margin: 0 auto !important;
+              padding: 15mm 17mm 13mm 17mm !important;
               box-shadow: none !important;
+              overflow: hidden !important;
+            }
+            @media print {
+              html, body {
+                width: 100% !important;
+                height: auto !important;
+                min-height: 0 !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                background: #ffffff !important;
+              }
+              .raport-sheet {
+                width: 100% !important;
+                max-width: 100% !important;
+                height: calc(100vh - 1px) !important;
+                min-height: calc(100vh - 1px) !important;
+                max-height: calc(100vh - 1px) !important;
+                margin: 0 !important;
+                padding: 15mm 17mm 13mm 17mm !important;
+              }
+            }
+            .raport-inner-content {
+              height: 100% !important;
+              display: flex !important;
+              flex-direction: column !important;
+              justify-content: space-between !important;
             }
             .raport-signature-grid {
               display: grid !important;
@@ -946,7 +1014,7 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
           </style>
         </head>
         <body>
-          <div style="display:flex;justify-content:center;padding:0;margin:0;">
+          <div style="width:100%;padding:0;margin:0;">
             ${content}
           </div>
           <script>
@@ -1006,7 +1074,7 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
   const nextStudent = currentIndex >= 0 && currentIndex < sortedNavStudents.length - 1 ? sortedNavStudents[currentIndex + 1] : null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 print:space-y-0 print:m-0 print:p-0">
       
       {/* SCREEN CONTROLS BAR (Hidden during print) */}
       <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4 no-print">
@@ -2204,12 +2272,13 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
       {/* ========================================================================= */}
       {/* PRINTABLE OFFICIAL RAPORT CONTAINER - STRICT FOLIO / F4 (215 x 330 mm)    */}
       {/* ========================================================================= */}
-      <div className="flex justify-center overflow-x-auto py-2">
+      <div className="flex justify-center overflow-x-auto py-2 print:block print:p-0 print:m-0">
         <div 
           ref={printAreaRef}
           className="raport-sheet bg-white text-slate-900 relative shadow-xl print:shadow-none print:m-0"
           style={{ 
             width: '215mm', 
+            height: '330mm',
             minHeight: '330mm',
             maxHeight: '330mm',
             padding: '16mm 18mm 14mm 18mm',
@@ -2227,7 +2296,7 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
 
           {/* INNER REPORT CONTENT - JARAK TULISAN & LOGO DENGAN BORDER 0,5 CM */}
           <div 
-            className="relative z-10 space-y-3 text-[12.5px] leading-snug"
+            className="raport-inner-content relative z-10 h-full flex flex-col justify-between gap-2.5 text-[12.5px] leading-snug"
             style={{ padding: '0.5cm' }}
           >
             

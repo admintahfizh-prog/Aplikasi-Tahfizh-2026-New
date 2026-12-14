@@ -26,16 +26,18 @@
 /* Print stylesheet for printable Tahfizh Report Card & Certificate - Strict F4 / Folio (215 x 330 mm) */
 @page {
   size: 215mm 330mm;
-  margin: 5mm 6mm;
+  margin: 5.5mm;
 }
 
 @media print {
   html, body {
     width: 100% !important;
-    height: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
     background: #ffffff !important;
+    background-color: #ffffff !important;
     color: #000000 !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
@@ -63,20 +65,24 @@
     margin: 0 !important;
     width: 100% !important;
     max-width: 100% !important;
+    min-height: 0 !important;
+    background: #ffffff !important;
+    background-color: #ffffff !important;
     overflow: visible !important;
   }
 
-  /* Raport Sheet strictly matches Folio / F4 (215mm x 330mm) with narrow margin compliance */
+  /* Raport Sheet strictly fills Folio / F4 (215mm x 330mm) printable area with equal 5.5mm margin on all 4 sides */
   .raport-sheet {
     box-sizing: border-box !important;
     position: relative !important;
-    width: 215mm !important;
-    max-width: 215mm !important;
-    height: 320mm !important;
-    min-height: 320mm !important;
-    max-height: 322mm !important;
-    margin: 0 auto !important;
-    padding: 16mm 18mm 14mm 18mm !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    height: calc(100vh - 1px) !important;
+    min-height: calc(100vh - 1px) !important;
+    max-height: calc(100vh - 1px) !important;
+    margin: 0 !important;
+    padding: 15mm 17mm 13mm 17mm !important;
     border: none !important;
     box-shadow: none !important;
     overflow: hidden !important;
@@ -86,6 +92,13 @@
     background-color: #ffffff !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+
+  .raport-inner-content {
+    height: 100% !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: space-between !important;
   }
 
   /* Surat Undangan Wali Murid strictly matches Folio / F4 (215mm x 330mm) */
@@ -146,8 +159,11 @@
     width: 100% !important;
     max-width: 100% !important;
     min-width: 100% !important;
+    min-height: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
+    background: #ffffff !important;
+    background-color: #ffffff !important;
     overflow: visible !important;
     border: none !important;
     box-shadow: none !important;
