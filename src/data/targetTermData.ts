@@ -188,28 +188,28 @@ export const UMMI_TERM_STANDARDS: TermCurriculumStandard[] = [
         term: 'Term 1',
         targetValue: 'Tuntas Jilid 1 (Hal 40)',
         targetNumber: 40,
-        materialSummary: 'Jilid 1 Hal 1 - 40: Huruf Tunggal & Sambung, Harakat Fathah-Kasrah-Dhammah, Mad Thabi\'i 2 Harakat',
-        competencyIndicator: 'Lancar membaca huruf hijaiyyah langsung bunyi 1 ketukan tanpa mengeja, tathbiq harakat presisi.'
+        materialSummary: 'Ummi Dewasa Jilid 1 (Jilid 1 & 2 Anak): Huruf Hijaiyyah Fathah, Harakat A-I-U, Tanda (=), Tanwin, Nama Harakat & Angka Arab',
+        competencyIndicator: 'Lancar membaca huruf hijaiyyah langsung bunyi 1 ketukan tanpa mengeja, harakat A-I-U & tanwin tepat.'
       },
       {
         term: 'Term 2',
         targetValue: 'Tuntas Jilid 2 (Hal 40)',
         targetNumber: 40,
-        materialSummary: 'Jilid 2 Hal 1 - 40: Harakat Tanwin, Huruf Sukun/Mati, Huruf Bertasydid, Alif Lam Syamsiyah & Qamariyah',
-        competencyIndicator: 'Mampu membedakan mad thabi\'i dengan tasydid, membaca ghunnah pada nun/mim bertasydid 2 harakat stabil.'
+        materialSummary: 'Ummi Dewasa Jilid 2 (Jilid 3 & 4 Anak): Mad 1 Ayunan & Coret Panjang 2 Ayunan, Huruf Sukun Ditekan, & Huruf Bertasydid Ditekan',
+        competencyIndicator: 'Mampu menjaga panjang 1 & 2 ayunan, membaca seluruh huruf sukun non-qalqalah ditekan tanpa pantulan, serta tasydid ditekan.'
       },
       {
         term: 'Term 3',
         targetValue: 'Tuntas Jilid 3 (Hal 40)',
         targetNumber: 40,
-        materialSummary: 'Jilid 3 Hal 1 - 40: Tanda Waqaf, Mad Wajib/Jaiz (4-5 Harakat), Mad Lazim (6 Harakat), Hukum Nun Sukun/Tanwin',
-        competencyIndicator: 'Mampu berhenti pada tanda waqaf secara benar (sukun/mad iwadl) dan menerapkan hukum idgham/ikhfa dengan benar.'
+        materialSummary: 'Ummi Dewasa Jilid 3 (Jilid 5 & 6 Anak): Kaidah Waqaf, Bacaan Dengung Lama & Tidak Dengung, Lafadz Allah, Muqotho\'ah, Qolqolah, Nun Kecil, & Tanda Waqaf',
+        competencyIndicator: 'Mampu membaca waqaf akhir ayat sesuai kaidah, membedakan dengung vs tidak dengung, qolqolah & bertasydid waqof, serta tanda waqaf/washol.'
       },
       {
         term: 'Term 4',
         targetValue: 'Tuntas Al-Qur\'an & Gharib/Tajwid',
         targetNumber: 100,
-        materialSummary: 'Buku Al-Qur\'an Remaja / Mushaf Standar, Pengenalan Bacaan Gharib (Isymam, Imalah, Tashil), Kaidah Tajwid Praktis',
+        materialSummary: 'Tilawah Al-Qur\'an 30 Juz, Komentar Ghorib (Hal 1-23: Anaa, Imalah, Isymam, Saktah, Tas-hil), & Komentar Tajwid Dasar (Hal 1-19)',
         competencyIndicator: 'Lulus Pra-Munaqosyah & Ujian Munaqosyah Ummi Daerah dengan nilai standar kelulusan minimal 75.'
       }
     ]
@@ -307,7 +307,7 @@ export function getStudentStandardTermTarget(
           targetJilid: 'Jilid 1',
           targetPage: 40,
           deadline: termDef.defaultDeadline,
-          notes: 'Target Term 1: Menuntaskan Jilid 1 (Hal 1-40) dengan makhraj dan harakat tepat.'
+          notes: 'Target Term 1: Menuntaskan Ummi Dewasa Jilid 1 (Setara Jilid 1 & 2 Anak: Huruf Hijaiyyah, Harakat A-I-U, Tanwin, & Angka Arab).'
         };
       } else if (qIndex === 2) {
         return {
@@ -316,7 +316,7 @@ export function getStudentStandardTermTarget(
           targetJilid: 'Jilid 2',
           targetPage: 40,
           deadline: termDef.defaultDeadline,
-          notes: 'Target Term 2: Menuntaskan Jilid 2 (Hal 1-40) mengenai tanwin, sukun, dan tasydid.'
+          notes: 'Target Term 2: Menuntaskan Ummi Dewasa Jilid 2 (Setara Jilid 3 & 4 Anak: Mad 1-2 Ayunan, Huruf Sukun Ditekan, & Tasydid).'
         };
       } else if (qIndex === 3) {
         return {
@@ -325,7 +325,7 @@ export function getStudentStandardTermTarget(
           targetJilid: 'Jilid 3',
           targetPage: 40,
           deadline: termDef.defaultDeadline,
-          notes: 'Target Term 3: Menuntaskan Jilid 3 (Hal 1-40) mengenai waqaf dan mad far\'i.'
+          notes: 'Target Term 3: Menuntaskan Ummi Dewasa Jilid 3 (Setara Jilid 5 & 6 Anak: Waqaf, Dengung/Tidak Dengung, Qolqolah, Muqotho\'ah, & Tanda Waqaf).'
         };
       } else {
         return {
@@ -334,7 +334,7 @@ export function getStudentStandardTermTarget(
           targetJilid: 'Munaqosyah',
           targetPage: 1,
           deadline: termDef.defaultDeadline,
-          notes: 'Target Term 4: Transisi Al-Qur\'an dan persiapan Ujian Munaqosyah Ummi.'
+          notes: 'Target Term 4: Transisi Al-Qur\'an, Ghorib (Hal 1-23), Tajwid Dasar (Hal 1-19), & Ujian Munaqosyah Ummi.'
         };
       }
     } else if (isJilid3) {
@@ -346,7 +346,7 @@ export function getStudentStandardTermTarget(
           targetJilid: 'Jilid 3',
           targetPage: 40,
           deadline: termDef.defaultDeadline,
-          notes: 'Target Term 1: Menuntaskan Jilid 3 (Hal 1-40) mengenai waqaf dan mad far\'i.'
+          notes: 'Target Term 1: Menuntaskan Ummi Dewasa Jilid 3 (Setara Jilid 5 & 6 Anak: Waqaf, Dengung/Tidak Dengung, Qolqolah, & Tanda Waqaf).'
         };
       } else if (qIndex === 2) {
         return {

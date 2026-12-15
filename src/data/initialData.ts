@@ -808,7 +808,7 @@ export const INITIAL_UMMI_RECORDS: UmmiRecord[] = [
     date: '2026-08-21',
     jilid: 'Jilid 2',
     page: 12,
-    materialName: 'Tanwin & Qalqalah Sughra',
+    materialName: 'Mad 1 Ayunan (Dhommah + Wawu Sukun) & Coret Panjang 2 Ayunan',
     score: 88,
     status: 'Lulus',
     notes: 'Tuntas halaman 12 dengan baik, berlanjut ke halaman 13.'
@@ -820,10 +820,10 @@ export const INITIAL_UMMI_RECORDS: UmmiRecord[] = [
     date: '2026-08-20',
     jilid: 'Jilid 3',
     page: 18,
-    materialName: 'Ummi Dewasa Jilid 3: Hukum Mad Thabi\'i & Nun Sukun',
+    materialName: 'Ummi Dewasa Jilid 3: Lafadz Allah (Tarqiq/Tafkhim) & Muqotho\'ah',
     score: 65,
     status: 'Perlu Mengulang',
-    notes: 'Panjang 2 harakat belum stabil pada materi Jilid 3 hal. 18, perlu pengulangan talaqqi.'
+    notes: 'Panjang huruf muqotho\'ah 1 vs 3 ayunan belum stabil pada Jilid 3 hal. 18, perlu pengulangan talaqqi.'
   },
   {
     id: 'ummi-4',
@@ -832,10 +832,10 @@ export const INITIAL_UMMI_RECORDS: UmmiRecord[] = [
     date: '2026-08-22',
     jilid: 'Jilid 2',
     page: 22,
-    materialName: 'Tasydid dan Ghunnah Nun/Mim',
+    materialName: 'Huruf Sukun Ditekan Membacanya (Lam & Mim Sukun)',
     score: 86,
     status: 'Sedang Dipelajari',
-    notes: 'Kadar dengung ghunnah sudah mulai teratur 2 ketukan.'
+    notes: 'Penekanan huruf sukun tanpa memantul sudah mulai teratur.'
   },
   {
     id: 'ummi-1790216274248',
@@ -844,10 +844,10 @@ export const INITIAL_UMMI_RECORDS: UmmiRecord[] = [
     date: '2026-09-22',
     jilid: 'Jilid 3',
     page: 40,
-    materialName: 'Huruf Tunggal & Sambung Fathah (A - Ba)',
+    materialName: 'Coret Panjang+Tasydid, Nun Kecil, & Tanda Waqaf/Washol',
     score: 92,
     status: 'Lulus',
-    notes: 'Membaca tartil dan tuntas evaluasi Jilid 3 halaman 40 dengan sangat baik.'
+    notes: 'Membaca tartil dan tuntas evaluasi Ummi Dewasa Jilid 3 halaman 40 dengan sangat baik.'
   }
 ];
 

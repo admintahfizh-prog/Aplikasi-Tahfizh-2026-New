@@ -46,7 +46,7 @@ import {
   formatHafalanRange,
   calculateCategory 
 } from '../data/quranData';
-import { UMMI_JILIDS, UMMI_SYLLABUS } from '../data/ummiData';
+import { UMMI_JILIDS, UMMI_DROPDOWN_MATERIALS, UmmiDropdownMaterialOption } from '../data/ummiData';
 import { isGrade7Class, isGrade8or9Student, isUmmiEnrolledStudent } from '../utils/gradeHelper';
 import {
   isUmmiAlQuranLevel,
@@ -154,7 +154,9 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
   const [ummiEndSurahNumber, setUmmiEndSurahNumber] = useState<number>(2);
   const [ummiStartAyah, setUmmiStartAyah] = useState<number>(1);
   const [ummiEndAyah, setUmmiEndAyah] = useState<number>(15);
-  const [ummiMaterial, setUmmiMaterial] = useState<string>('Huruf Tunggal & Sambung Fathah (A - Ba)');
+  const [ummiMaterial, setUmmiMaterial] = useState<string>(
+    UMMI_DROPDOWN_MATERIALS['Jilid 1']?.[0]?.value || 'Pengenalan Huruf Tunggal Fathah: ا - ب (A - Ba) [Jilid 1 Anak Hal 1]'
+  );
   const [ummiStatus, setUmmiStatus] = useState<UmmiStatus>('Lulus');
   const [ummiScore, setUmmiScore] = useState<number>(88);
   const [ummiNotes, setUmmiNotes] = useState<string>('Lancar dan memahami kaidah dengan baik.');
@@ -249,6 +251,13 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
               setUmmiEndAyah(parsed.endAyah);
               if (std.currentUmmiSurahAyah) {
                 setUmmiMaterial(`Tilawah Al-Qur'an: ${std.currentUmmiSurahAyah}`);
+              }
+            } else {
+              const jOpts = UMMI_DROPDOWN_MATERIALS[std.currentUmmiJilid];
+              if (jOpts && jOpts.length > 0) {
+                const targetPage = std.currentUmmiPage || 1;
+                const matched = [...jOpts].reverse().find(o => (o.defaultPage || 1) <= targetPage) || jOpts[0];
+                setUmmiMaterial(matched.value);
               }
             }
           }
@@ -1582,6 +1591,14 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
                           ummiEndAyah
                         );
                         setUmmiMaterial(`Tilawah Al-Qur'an: ${rangeTxt}`);
+                      } else {
+                        const jOpts = UMMI_DROPDOWN_MATERIALS[nextJ];
+                        if (jOpts && jOpts.length > 0) {
+                          setUmmiMaterial(jOpts[0].value);
+                          if (jOpts[0].defaultPage) {
+                            setUmmiPage(jOpts[0].defaultPage);
+                          }
+                        }
                       }
                     }}
                     className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-bold text-slate-900 focus:ring-2 focus:ring-[#D4AF37] focus:outline-none"
@@ -1769,51 +1786,99 @@ export const DailyInputModal: React.FC<DailyInputModalProps> = ({
                 </div>
               )}
 
-              {/* Material Input */}
+              {/* Material Dropdown & Input */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="block text-xs font-semibold text-slate-700">Materi / Pokok Bahasan</label>
-                  <span className="text-[10px] text-slate-400 font-medium">Klik modul di bawah untuk mengisi cepat</span>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-bold text-slate-800">
+                    Materi / Pokok Bahasan ({ummiJilid})
+                  </label>
+                  <span className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded font-semibold">
+                    Sesuai Panduan Dasar Ummi Dewasa
+                  </span>
                 </div>
-                
-                {/* Syllabus Modules Quick Selector */}
+
                 {(() => {
-                  const currSyllabus = UMMI_SYLLABUS.find(s => s.jilid === ummiJilid);
-                  if (!currSyllabus || !currSyllabus.modules) return null;
+                  const baseOptions: UmmiDropdownMaterialOption[] = UMMI_DROPDOWN_MATERIALS[ummiJilid] || [];
+                  const customSaved = storageService
+                    .getMaterials()
+                    .filter(
+                      m =>
+                        m &&
+                        m.id &&
+                        !m.id.startsWith('mat-ummi-') &&
+                        !m.id.startsWith('mat-gharib-') &&
+                        !m.id.startsWith('mat-tajwid-') &&
+                        !m.id.startsWith('mat-tahsin-') &&
+                        !m.id.startsWith('mat-munaqosyah-') &&
+                        !m.id.startsWith('mat-tahfizh-') &&
+                        (m.jilid === ummiJilid || m.level === ummiJilid) &&
+                        !baseOptions.some(o => o.value === m.title)
+                    )
+                    .map(m => ({
+                      group: 'Materi Tambahan Guru / Sekolah',
+                      label: `${m.page ? `Hal ${m.page}: ` : ''}${m.title}`,
+                      value: m.title,
+                      defaultPage: (() => {
+                        const match = String(m.page || '').match(/\d+/);
+                        return match ? Number(match[0]) : undefined;
+                      })()
+                    }));
+
+                  const allOptions = [...baseOptions, ...customSaved];
+                  const groupedMap = new Map<string, UmmiDropdownMaterialOption[]>();
+                  allOptions.forEach(opt => {
+                    const grp = opt.group || `Materi ${ummiJilid}`;
+                    const arr = groupedMap.get(grp) || [];
+                    arr.push(opt);
+                    groupedMap.set(grp, arr);
+                  });
+
+                  const isPresetSelected = allOptions.some(opt => opt.value === ummiMaterial);
+
                   return (
-                    <div className="flex flex-wrap gap-1.5 p-2.5 bg-amber-50/60 rounded-lg border border-amber-200/80">
-                      <span className="text-[10px] font-bold text-amber-900 w-full mb-0.5 flex items-center gap-1">
-                        <Sparkles className="w-3 h-3 text-[#D4AF37]" />
-                        Modul Kurikulum {ummiJilid}:
-                      </span>
-                      {currSyllabus.modules.map((m, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => {
-                            setUmmiMaterial(`${m.topicTitle} (${m.pageRange})`);
-                            const pageMatch = m.pageRange.match(/\d+/);
-                            if (pageMatch) {
-                              setUmmiPage(Number(pageMatch[0]));
+                    <div className="space-y-2">
+                      <select
+                        value={isPresetSelected ? ummiMaterial : '__custom__'}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '__custom__') {
+                            if (isPresetSelected) {
+                              setUmmiMaterial('');
                             }
-                          }}
-                          className="text-[11px] text-left px-2.5 py-1 rounded bg-white hover:bg-amber-100 text-slate-800 font-semibold border border-amber-300 transition cursor-pointer shadow-2xs"
-                        >
-                          <span className="font-bold text-amber-800 mr-1">{m.pageRange}:</span>
-                          {m.topicTitle}
-                        </button>
-                      ))}
+                            return;
+                          }
+                          setUmmiMaterial(val);
+                          const chosen = allOptions.find(o => o.value === val);
+                          if (chosen?.defaultPage && !ummiIsAlQuran) {
+                            setUmmiPage(chosen.defaultPage);
+                          }
+                        }}
+                        className="w-full bg-amber-50/50 border border-amber-300 rounded-lg px-3 py-2.5 text-xs font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-[#D4AF37] focus:outline-none cursor-pointer shadow-2xs"
+                      >
+                        {Array.from(groupedMap.entries()).map(([groupLabel, opts]) => (
+                          <optgroup key={groupLabel} label={groupLabel}>
+                            {opts.map((opt, idx) => (
+                              <option key={`${groupLabel}-${idx}`} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                        <option value="__custom__">
+                          ✏️ Lainnya / Ketik Materi Manual...
+                        </option>
+                      </select>
+
+                      <input
+                        type="text"
+                        value={ummiMaterial}
+                        onChange={(e) => setUmmiMaterial(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-[#D4AF37] focus:outline-none"
+                        placeholder="Pilih materi dari dropdown di atas atau ketik catatan materi khusus..."
+                      />
                     </div>
                   );
                 })()}
-
-                <input
-                  type="text"
-                  value={ummiMaterial}
-                  onChange={(e) => setUmmiMaterial(e.target.value)}
-                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-[#D4AF37] focus:outline-none"
-                  placeholder="Contoh: Mad Thabi'i Alif & Wawu Sukun, Tanwin & Qalqalah"
-                />
               </div>
 
               {/* Quick Presensi Link on Ummi Tab */}

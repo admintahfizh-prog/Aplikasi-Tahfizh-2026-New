@@ -243,7 +243,7 @@ export const MaterialsView: React.FC<MaterialsViewProps> = ({
                 Silabus &amp; Bank Materi Pembelajaran Lengkap
               </h1>
               <p className="text-xs text-slate-500 mt-0.5">
-                Katalog kurikulum terpadu Buku Ummi Dewasa Jilid 1–3, Kaidah Tajwid, Gharib Musykilat, dan Tahsin Fashahah
+                Panduan Dasar Bahasa Penanaman Konsep Ummi Dewasa (Jilid 1 = Jilid 1&amp;2 Anak, Jilid 2 = Jilid 3&amp;4 Anak, Jilid 3 = Jilid 5&amp;6 Anak), Komentar Ghorib, dan Tajwid Dasar
               </p>
             </div>
 
@@ -356,9 +356,9 @@ export const MaterialsView: React.FC<MaterialsViewProps> = ({
             <div className="space-y-2">
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-200/80 text-xs">
                 <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
-                  Kaidah & Contoh Bacaan:
+                  Bahasa Konsep / Kaidah &amp; Contoh:
                 </span>
-                <p className="text-slate-700 font-mono text-[11px] whitespace-pre-line leading-relaxed">
+                <p className="text-slate-700 font-sans text-[11.5px] whitespace-pre-line leading-relaxed">
                   {m.content}
                 </p>
               </div>

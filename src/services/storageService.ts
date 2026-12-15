@@ -92,8 +92,32 @@ const STORAGE_KEYS = {
   CLOUD_SYNCED: 'tahfizh_smpia21_cloud_synced',
   QUOTA_EXCEEDED: 'tahfizh_smpia21_quota_exceeded',
   QUOTA_EXCEEDED_DATE: 'tahfizh_smpia21_quota_exceeded_date',
-  DELETED_IDS: 'tahfizh_smpia21_deleted_ids'
+  DELETED_IDS: 'tahfizh_smpia21_deleted_ids',
+  MATERIALS_CURRICULUM_VER: 'tahfizh_smpia21_materials_curriculum_ver'
 };
+
+const CURRENT_MATERIALS_CURRICULUM_VER = '2026-ummi-dewasa-panduan-v1';
+
+const BUILTIN_MATERIAL_PREFIXES = [
+  'mat-ummi-',
+  'mat-gharib-',
+  'mat-tajwid-',
+  'mat-tahsin-',
+  'mat-munaqosyah-',
+  'mat-tahfizh-'
+];
+
+function isBuiltinMaterialId(id?: string): boolean {
+  if (!id) return false;
+  return BUILTIN_MATERIAL_PREFIXES.some(prefix => id.startsWith(prefix));
+}
+
+function mergeWithOfficialCurriculumMaterials(list: LearningMaterial[]): LearningMaterial[] {
+  const customOnly = Array.isArray(list)
+    ? list.filter(m => m && !isBuiltinMaterialId(m.id))
+    : [];
+  return [...INITIAL_MATERIALS, ...customOnly];
+}
 
 let activeSnapshotUnsubscribers: Array<() => void> = [];
 
@@ -512,6 +536,8 @@ export const storageService = {
             if (item) list.push({ ...item, id: item.id || d.id });
           });
           mergeCloudSnapshotWithLocal(STORAGE_KEYS.MATERIALS, list, 'materials');
+          const syncedMat = mergeWithOfficialCurriculumMaterials(getItem<LearningMaterial[]>(STORAGE_KEYS.MATERIALS, INITIAL_MATERIALS));
+          setItem(STORAGE_KEYS.MATERIALS, syncedMat);
           this.notifyListeners();
         }, onListenerError('Materials'))
       );
@@ -949,7 +975,8 @@ export const storageService = {
       const cloudMat: LearningMaterial[] = [];
       matSnap.forEach(d => cloudMat.push(d.data() as LearningMaterial));
       const mergedMat = await mergeTwoWay('materials', this.getMaterials(), cloudMat);
-      setItem(STORAGE_KEYS.MATERIALS, mergedMat);
+      const officialMergedMat = mergeWithOfficialCurriculumMaterials(mergedMat);
+      setItem(STORAGE_KEYS.MATERIALS, officialMergedMat);
 
       // 8. Fetch & Merge Violations
       const vioSnap = await getDocs(collection(db, 'violations'));
@@ -2985,7 +3012,20 @@ export const storageService = {
 
   // Learning Materials
   getMaterials(): LearningMaterial[] {
-    return getItem(STORAGE_KEYS.MATERIALS, INITIAL_MATERIALS);
+    const stored = getItem<LearningMaterial[]>(STORAGE_KEYS.MATERIALS, INITIAL_MATERIALS);
+    try {
+      const appliedVer = localStorage.getItem(STORAGE_KEYS.MATERIALS_CURRICULUM_VER);
+      if (appliedVer !== CURRENT_MATERIALS_CURRICULUM_VER) {
+        const customUserMaterials = Array.isArray(stored)
+          ? stored.filter(m => m && !isBuiltinMaterialId(m.id))
+          : [];
+        const upgraded = [...INITIAL_MATERIALS, ...customUserMaterials];
+        setItem(STORAGE_KEYS.MATERIALS, upgraded);
+        localStorage.setItem(STORAGE_KEYS.MATERIALS_CURRICULUM_VER, CURRENT_MATERIALS_CURRICULUM_VER);
+        return upgraded;
+      }
+    } catch {}
+    return stored;
   },
   saveMaterial(mat: LearningMaterial): void {
     const list = this.getMaterials();
