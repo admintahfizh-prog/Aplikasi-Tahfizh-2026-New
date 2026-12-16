@@ -18,6 +18,7 @@ import {
 import { LearningMaterial, Role, User, Teacher, HalaqahGroup } from '../types';
 import { storageService } from '../services/storageService';
 import { UMMI_JILIDS } from '../data/ummiData';
+import { KaldikCategory, normalizeAcademicYear } from '../data/kaldikProsemData';
 import { KaldikSection, ProsemSection } from './KaldikProsemSection';
 import { DocumentQuickViewModal } from './DocumentQuickViewModal';
 
@@ -69,13 +70,24 @@ export const MaterialsView: React.FC<MaterialsViewProps> = ({
   const [showQuickViewModal, setShowQuickViewModal] = useState<boolean>(false);
   const [quickViewDocType, setQuickViewDocType] = useState<'kaldik' | 'prosem'>('kaldik');
   const [quickViewSheetId, setQuickViewSheetId] = useState<string | undefined>(undefined);
+  const [quickViewKaldikCategory, setQuickViewKaldikCategory] = useState<KaldikCategory>('tahfizh');
+  const [quickViewKaldikYear, setQuickViewKaldikYear] = useState<string>(() =>
+    normalizeAcademicYear(storageService.getSettings().academicYear || '2026/2027')
+  );
   const [directEditKaldik, setDirectEditKaldik] = useState<boolean>(false);
   const [directEditProsem, setDirectEditProsem] = useState<boolean>(false);
 
-  const handleOpenQuickView = (type?: 'kaldik' | 'prosem', sheetId?: string) => {
+  const handleOpenQuickView = (
+    type?: 'kaldik' | 'prosem',
+    sheetId?: string,
+    kaldikCat?: KaldikCategory,
+    kaldikYear?: string
+  ) => {
     const targetType = type || (currentTab === 'prosem' ? 'prosem' : 'kaldik');
     setQuickViewDocType(targetType);
     setQuickViewSheetId(sheetId);
+    if (kaldikCat) setQuickViewKaldikCategory(kaldikCat);
+    if (kaldikYear) setQuickViewKaldikYear(normalizeAcademicYear(kaldikYear));
     setShowQuickViewModal(true);
   };
 
@@ -213,7 +225,7 @@ export const MaterialsView: React.FC<MaterialsViewProps> = ({
       {canAccessKaldikProsem && currentTab === 'kaldik' && (
         <KaldikSection
           userRole={userRole}
-          onOpenQuickView={() => handleOpenQuickView('kaldik')}
+          onOpenQuickView={(cat, yr) => handleOpenQuickView('kaldik', undefined, cat, yr)}
           isDirectEdit={directEditKaldik}
         />
       )}
@@ -509,10 +521,12 @@ export const MaterialsView: React.FC<MaterialsViewProps> = ({
         <DocumentQuickViewModal
           isOpen={showQuickViewModal}
           onClose={() => setShowQuickViewModal(false)}
-          kaldikData={storageService.getKaldikData()}
+          kaldikData={storageService.getKaldikData(quickViewKaldikCategory, quickViewKaldikYear)}
           prosemSheets={storageService.getProsemSheets()}
           initialType={quickViewDocType}
           initialSheetId={quickViewSheetId}
+          initialKaldikCategory={quickViewKaldikCategory}
+          initialAcademicYear={quickViewKaldikYear}
           onEditDocument={handleEditFromQuickView}
         />
       )}

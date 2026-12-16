@@ -50,7 +50,12 @@ import {
   ProsemSheet, 
   INITIAL_KALDIK_DATA, 
   INITIAL_KALDIK_REGULER_DATA,
-  INITIAL_PROSEM_SHEETS 
+  INITIAL_PROSEM_SHEETS,
+  DEFAULT_KALDIK_ACADEMIC_YEARS,
+  normalizeAcademicYear,
+  formatAcademicYearLabel,
+  academicYearToStorageSuffix,
+  buildKaldikForAcademicYear
 } from '../data/kaldikProsemData';
 import { 
   db, 
@@ -88,6 +93,8 @@ const STORAGE_KEYS = {
   EXAM_SUBMISSIONS: 'tahfizh_smpia21_exam_submissions',
   KALDIK: 'tahfizh_smpia21_kaldik_v1',
   KALDIK_REGULER: 'tahfizh_smpia21_kaldik_reguler_v1',
+  KALDIK_BY_YEAR: 'tahfizh_smpia21_kaldik_by_year_v1',
+  KALDIK_CUSTOM_YEARS: 'tahfizh_smpia21_kaldik_custom_years_v1',
   PROSEM: 'tahfizh_smpia21_prosem_v1',
   CLOUD_SYNCED: 'tahfizh_smpia21_cloud_synced',
   QUOTA_EXCEEDED: 'tahfizh_smpia21_quota_exceeded',
@@ -648,6 +655,35 @@ export const storageService = {
           }
         }, onListenerError('Settings'))
       );
+
+      // 13. Kaldik Per Tahun Ajaran
+      activeSnapshotUnsubscribers.push(
+        onSnapshot(doc(db, 'app_settings', 'kaldik_by_year_config'), (snap) => {
+          if (snap.exists()) {
+            const data = snap.data() as { entries?: Record<string, KaldikData>; customYears?: string[] };
+            if (data?.entries && typeof data.entries === 'object') {
+              const localMap = getItem<Record<string, KaldikData>>(STORAGE_KEYS.KALDIK_BY_YEAR, {});
+              const mergedMap: Record<string, KaldikData> = { ...localMap };
+              Object.entries(data.entries).forEach(([k, v]) => {
+                if (!v) return;
+                const localEntry = localMap[k];
+                const cloudVer = v.schemaVersion ?? 1;
+                const localVer = localEntry?.schemaVersion ?? 1;
+                if (!localEntry || cloudVer > localVer || (v.updatedAt && (!localEntry.updatedAt || v.updatedAt > localEntry.updatedAt))) {
+                  mergedMap[k] = v;
+                }
+              });
+              setItem(STORAGE_KEYS.KALDIK_BY_YEAR, mergedMap);
+            }
+            if (Array.isArray(data?.customYears)) {
+              const localYears = getItem<string[]>(STORAGE_KEYS.KALDIK_CUSTOM_YEARS, []);
+              const mergedYears = Array.from(new Set([...localYears, ...data.customYears].map(y => normalizeAcademicYear(y))));
+              setItem(STORAGE_KEYS.KALDIK_CUSTOM_YEARS, mergedYears);
+            }
+            this.notifyListeners();
+          }
+        }, onListenerError('Kaldik'))
+      );
     } catch (err) {
       if (isFirestoreQuotaError(err)) {
         markQuotaExceeded(true);
@@ -1026,6 +1062,32 @@ export const storageService = {
         await syncDocToCloud('app_settings', 'config', localSet);
       }
 
+      // 10b. Fetch & Merge Kaldik by Academic Year
+      try {
+        const kaldikYearSnap = await getDoc(doc(db, 'app_settings', 'kaldik_by_year_config'));
+        if (kaldikYearSnap.exists()) {
+          const data = kaldikYearSnap.data() as { entries?: Record<string, KaldikData>; customYears?: string[] };
+          if (data?.entries && typeof data.entries === 'object') {
+            const localMap = getItem<Record<string, KaldikData>>(STORAGE_KEYS.KALDIK_BY_YEAR, {});
+            const mergedMap: Record<string, KaldikData> = { ...localMap };
+            Object.entries(data.entries).forEach(([k, v]) => {
+              if (!v) return;
+              const localEntry = localMap[k];
+              if (!localEntry || (v.schemaVersion ?? 1) > (localEntry.schemaVersion ?? 1) || (v.updatedAt && (!localEntry.updatedAt || v.updatedAt > localEntry.updatedAt))) {
+                mergedMap[k] = v;
+              }
+            });
+            setItem(STORAGE_KEYS.KALDIK_BY_YEAR, mergedMap);
+          }
+          if (Array.isArray(data?.customYears)) {
+            const localYears = getItem<string[]>(STORAGE_KEYS.KALDIK_CUSTOM_YEARS, []);
+            setItem(STORAGE_KEYS.KALDIK_CUSTOM_YEARS, Array.from(new Set([...localYears, ...data.customYears].map(y => normalizeAcademicYear(y)))));
+          }
+        }
+      } catch (kErr) {
+        console.warn('[Cloud Sync] Kaldik sync note:', kErr);
+      }
+
       // 11. Fetch & Merge Users
       const usrSnap = await getDocs(collection(db, 'users'));
       const cloudUsers: User[] = [];
@@ -1076,6 +1138,11 @@ export const storageService = {
       await syncCollectionToCloud('targets', this.getTargets());
       await syncCollectionToCloud('materials', this.getMaterials());
       await syncDocToCloud('app_settings', 'config', this.getSettings());
+      await syncDocToCloud('app_settings', 'kaldik_by_year_config', {
+        entries: getItem<Record<string, KaldikData>>(STORAGE_KEYS.KALDIK_BY_YEAR, {}),
+        customYears: getItem<string[]>(STORAGE_KEYS.KALDIK_CUSTOM_YEARS, []),
+        updatedAt: new Date().toISOString()
+      });
       localStorage.setItem(STORAGE_KEYS.CLOUD_SYNCED, 'true');
       return { success: true, message: 'Seluruh data berhasil tersimpan di database Firebase Cloud!' };
     } catch (err: any) {
@@ -3045,16 +3112,98 @@ export const storageService = {
   },
 
   // Kalender Pendidikan (Kaldik) & Program Semester (Prosem)
-  getKaldikData(category: 'tahfizh' | 'reguler' = 'tahfizh'): KaldikData {
-    const defaultData = category === 'reguler' ? INITIAL_KALDIK_REGULER_DATA : INITIAL_KALDIK_DATA;
-    const rawData = category === 'reguler'
-      ? getItem<KaldikData>(STORAGE_KEYS.KALDIK_REGULER, defaultData)
-      : getItem<KaldikData>(STORAGE_KEYS.KALDIK, defaultData);
-
+  getAvailableKaldikYears(): string[] {
     const settings = this.getSettings();
-    const correctHeadmasterName = settings.headmasterName || 'Muh Saifuddin, S.Si.';
-    const correctCoordinatorName = settings.tahfizhCoordinator || 'Ustadz Muhammad Yusrie Alfian, S.Ag.';
+    const activeSettingYear = normalizeAcademicYear(settings.academicYear || '2026/2027');
+    const customYears = getItem<string[]>(STORAGE_KEYS.KALDIK_CUSTOM_YEARS, []);
+    const map = getItem<Record<string, KaldikData>>(STORAGE_KEYS.KALDIK_BY_YEAR, {});
+    const mapYears = Object.values(map)
+      .filter(Boolean)
+      .map(d => normalizeAcademicYear(d.academicYear));
+
+    const combined = Array.from(
+      new Set([
+        ...DEFAULT_KALDIK_ACADEMIC_YEARS,
+        activeSettingYear,
+        ...customYears.map(y => normalizeAcademicYear(y)),
+        ...mapYears
+      ])
+    );
+
+    return combined.sort((a, b) => {
+      const ya = parseInt(a.split('/')[0], 10) || 0;
+      const yb = parseInt(b.split('/')[0], 10) || 0;
+      return ya - yb;
+    });
+  },
+  addCustomKaldikYear(academicYearInput: string): string[] {
+    const normYear = normalizeAcademicYear(academicYearInput);
+    const customYears = getItem<string[]>(STORAGE_KEYS.KALDIK_CUSTOM_YEARS, []);
+    if (!customYears.includes(normYear)) {
+      const updated = [...customYears, normYear];
+      setItem(STORAGE_KEYS.KALDIK_CUSTOM_YEARS, updated);
+      const map = getItem<Record<string, KaldikData>>(STORAGE_KEYS.KALDIK_BY_YEAR, {});
+      syncDocToCloud('app_settings', 'kaldik_by_year_config', {
+        entries: map,
+        customYears: updated,
+        updatedAt: new Date().toISOString()
+      });
+      this.notifyListeners();
+    }
+    return this.getAvailableKaldikYears();
+  },
+  getKaldikData(category: KaldikCategory = 'tahfizh', academicYear?: string): KaldikData {
+    const settings = this.getSettings();
+    const targetYear = normalizeAcademicYear(academicYear || settings.academicYear || '2026/2027');
+    const yearKey = `${category}_${academicYearToStorageSuffix(targetYear)}`;
+    const map = getItem<Record<string, KaldikData>>(STORAGE_KEYS.KALDIK_BY_YEAR, {});
+
+    let rawData: KaldikData | undefined = map[yearKey];
+
+    // Check legacy single-key storage for matching academic year
+    if (!rawData) {
+      const legacyKey = category === 'reguler' ? STORAGE_KEYS.KALDIK_REGULER : STORAGE_KEYS.KALDIK;
+      const legacyStr = localStorage.getItem(legacyKey);
+      if (legacyStr) {
+        try {
+          const parsedLegacy = JSON.parse(legacyStr) as KaldikData;
+          if (parsedLegacy && normalizeAcademicYear(parsedLegacy.academicYear) === targetYear) {
+            if (category !== 'reguler' || (parsedLegacy.schemaVersion ?? 1) >= 2) {
+              rawData = parsedLegacy;
+            }
+          }
+        } catch {
+          // ignore malformed legacy storage
+        }
+      }
+    }
+
+    // Auto-upgrade legacy Kaldik Reguler (pre-schemaVersion 2) to match official Kaldik Reguler format
+    if (category === 'reguler' && rawData && (rawData.schemaVersion ?? 1) < 2) {
+      rawData = undefined;
+    }
+
     let modified = false;
+    if (!rawData) {
+      rawData = buildKaldikForAcademicYear(category, targetYear);
+      modified = true;
+    }
+
+    const correctHeadmasterName = settings.headmasterName || 'Muh Saifuddin, S.Si.';
+    const correctCoordinatorName =
+      category === 'reguler'
+        ? 'Muh. Yusrie Alfian, S.Ag'
+        : settings.tahfizhCoordinator || 'Ustadz Muhammad Yusrie Alfian, S.Ag.';
+
+    // Synchronize academic year label & category
+    if (!rawData.category) {
+      rawData.category = category;
+      modified = true;
+    }
+    if (!rawData.academicYear || normalizeAcademicYear(rawData.academicYear) !== targetYear) {
+      rawData.academicYear = formatAcademicYearLabel(targetYear);
+      modified = true;
+    }
 
     // Synchronize headmaster signature
     if (
@@ -3070,64 +3219,81 @@ export const storageService = {
       modified = true;
     }
 
-    // Synchronize Koordinator Tahfizh signature
-    if (
-      !rawData.signRoleTitle ||
-      rawData.signRoleTitle === "Koordinator Al Qur'an" ||
-      rawData.signRoleTitle === 'Waka Kurikulum'
-    ) {
-      rawData.signRoleTitle = 'Koordinator Tahfizh';
+    // Synchronize coordinator signature without overriding Reguler "Koordinator Al Qur'an"
+    if (!rawData.signRoleTitle || rawData.signRoleTitle === 'Waka Kurikulum') {
+      rawData.signRoleTitle = category === 'reguler' ? "Koordinator Al Qur'an" : 'Koordinator Tahfizh';
       modified = true;
     }
-    if (
-      !rawData.signCoordinatorName ||
-      rawData.signCoordinatorName.includes('Sri Lestari') ||
-      rawData.signCoordinatorName.includes('Yusrie Alfian, S.Ag)')
-    ) {
+    if (!rawData.signCoordinatorName || rawData.signCoordinatorName.includes('Sri Lestari')) {
       rawData.signCoordinatorName = correctCoordinatorName;
       modified = true;
     }
 
-    // Synchronize 2 TM/pekan for Kaldik Reguler (replace legacy 35 jam or >2 TM values)
-    if (category === 'reguler') {
-      const hasInvalidRegulerTM =
-        rawData.semester1Effective?.some(m => m.jamWeeks?.some(v => typeof v === 'number' && v > 2)) ||
-        rawData.semester2Effective?.some(m => m.jamWeeks?.some(v => typeof v === 'number' && v > 2));
-      if (hasInvalidRegulerTM) {
-        rawData.semester1Effective = JSON.parse(JSON.stringify(INITIAL_KALDIK_REGULER_DATA.semester1Effective));
-        rawData.semester2Effective = JSON.parse(JSON.stringify(INITIAL_KALDIK_REGULER_DATA.semester2Effective));
-        modified = true;
-      }
-    }
-
     if (modified) {
-      const key = category === 'reguler' ? STORAGE_KEYS.KALDIK_REGULER : STORAGE_KEYS.KALDIK;
-      setItem(key, rawData);
+      map[yearKey] = rawData;
+      setItem(STORAGE_KEYS.KALDIK_BY_YEAR, map);
     }
 
     return rawData;
   },
-  saveKaldikData(data: KaldikData, category?: 'tahfizh' | 'reguler'): void {
+  saveKaldikData(data: KaldikData, category?: KaldikCategory, academicYear?: string): void {
     const cat = category || data.category || 'tahfizh';
+    const settings = this.getSettings();
+    const targetYear = normalizeAcademicYear(academicYear || data.academicYear || settings.academicYear || '2026/2027');
+    const yearKey = `${cat}_${academicYearToStorageSuffix(targetYear)}`;
+
     const updated: KaldikData = {
       ...data,
       category: cat,
+      schemaVersion: 2,
+      academicYear: data.academicYear?.includes(targetYear)
+        ? data.academicYear
+        : formatAcademicYearLabel(targetYear),
       updatedAt: new Date().toISOString()
     };
-    const key = cat === 'reguler' ? STORAGE_KEYS.KALDIK_REGULER : STORAGE_KEYS.KALDIK;
-    const cloudDoc = cat === 'reguler' ? 'kaldik_reguler_config' : 'kaldik_config';
-    setItem(key, updated);
-    syncDocToCloud('app_settings', cloudDoc, updated);
+
+    const map = getItem<Record<string, KaldikData>>(STORAGE_KEYS.KALDIK_BY_YEAR, {});
+    map[yearKey] = updated;
+    setItem(STORAGE_KEYS.KALDIK_BY_YEAR, map);
+
+    // Keep legacy key in sync if editing the active academic year
+    if (targetYear === normalizeAcademicYear(settings.academicYear || '2026/2027')) {
+      const legacyKey = cat === 'reguler' ? STORAGE_KEYS.KALDIK_REGULER : STORAGE_KEYS.KALDIK;
+      const legacyCloudDoc = cat === 'reguler' ? 'kaldik_reguler_config' : 'kaldik_config';
+      setItem(legacyKey, updated);
+      syncDocToCloud('app_settings', legacyCloudDoc, updated);
+    }
+
+    syncDocToCloud('app_settings', 'kaldik_by_year_config', {
+      entries: map,
+      customYears: getItem<string[]>(STORAGE_KEYS.KALDIK_CUSTOM_YEARS, []),
+      updatedAt: updated.updatedAt
+    });
     this.notifyListeners();
   },
-  resetKaldikData(category: 'tahfizh' | 'reguler' = 'tahfizh'): KaldikData {
-    const fresh = category === 'reguler'
-      ? JSON.parse(JSON.stringify(INITIAL_KALDIK_REGULER_DATA)) as KaldikData
-      : JSON.parse(JSON.stringify(INITIAL_KALDIK_DATA)) as KaldikData;
-    const key = category === 'reguler' ? STORAGE_KEYS.KALDIK_REGULER : STORAGE_KEYS.KALDIK;
-    const cloudDoc = category === 'reguler' ? 'kaldik_reguler_config' : 'kaldik_config';
-    setItem(key, fresh);
-    syncDocToCloud('app_settings', cloudDoc, fresh);
+  resetKaldikData(category: KaldikCategory = 'tahfizh', academicYear?: string): KaldikData {
+    const settings = this.getSettings();
+    const targetYear = normalizeAcademicYear(academicYear || settings.academicYear || '2026/2027');
+    const fresh = buildKaldikForAcademicYear(category, targetYear);
+    fresh.updatedAt = new Date().toISOString();
+
+    const yearKey = `${category}_${academicYearToStorageSuffix(targetYear)}`;
+    const map = getItem<Record<string, KaldikData>>(STORAGE_KEYS.KALDIK_BY_YEAR, {});
+    map[yearKey] = fresh;
+    setItem(STORAGE_KEYS.KALDIK_BY_YEAR, map);
+
+    if (targetYear === normalizeAcademicYear(settings.academicYear || '2026/2027')) {
+      const legacyKey = category === 'reguler' ? STORAGE_KEYS.KALDIK_REGULER : STORAGE_KEYS.KALDIK;
+      const legacyCloudDoc = category === 'reguler' ? 'kaldik_reguler_config' : 'kaldik_config';
+      setItem(legacyKey, fresh);
+      syncDocToCloud('app_settings', legacyCloudDoc, fresh);
+    }
+
+    syncDocToCloud('app_settings', 'kaldik_by_year_config', {
+      entries: map,
+      customYears: getItem<string[]>(STORAGE_KEYS.KALDIK_CUSTOM_YEARS, []),
+      updatedAt: fresh.updatedAt
+    });
     this.notifyListeners();
     return fresh;
   },

@@ -29,14 +29,15 @@ import {
   ProsemRow,
   INITIAL_KALDIK_DATA,
   INITIAL_KALDIK_REGULER_DATA,
-  INITIAL_PROSEM_SHEETS
+  INITIAL_PROSEM_SHEETS,
+  normalizeAcademicYear
 } from '../data/kaldikProsemData';
 import { storageService } from '../services/storageService';
 import { Role, User, Teacher, HalaqahGroup } from '../types';
 
 interface KaldikSectionProps {
   userRole: Role;
-  onOpenQuickView?: () => void;
+  onOpenQuickView?: (category?: KaldikCategory, academicYear?: string) => void;
   isDirectEdit?: boolean;
 }
 
@@ -47,7 +48,18 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
 }) => {
   const canEdit = userRole === 'admin' || userRole === 'guru';
   const [activeCategory, setActiveCategory] = useState<KaldikCategory>('tahfizh');
-  const [kaldik, setKaldik] = useState<KaldikData>(() => storageService.getKaldikData('tahfizh'));
+  const [availableYears, setAvailableYears] = useState<string[]>(() =>
+    storageService.getAvailableKaldikYears()
+  );
+  const [selectedYear, setSelectedYear] = useState<string>(() =>
+    normalizeAcademicYear(storageService.getSettings().academicYear || '2026/2027')
+  );
+  const [showAddYearForm, setShowAddYearForm] = useState<boolean>(false);
+  const [newYearInput, setNewYearInput] = useState<string>('2029/2030');
+
+  const [kaldik, setKaldik] = useState<KaldikData>(() =>
+    storageService.getKaldikData('tahfizh', selectedYear)
+  );
   const [isEditing, setIsEditing] = useState<boolean>(isDirectEdit);
 
   useEffect(() => {
@@ -60,10 +72,29 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
 
   const handleSwitchCategory = (cat: KaldikCategory) => {
     setActiveCategory(cat);
-    const data = storageService.getKaldikData(cat);
+    const data = storageService.getKaldikData(cat, selectedYear);
     setKaldik(data);
     setBatchMonthId(data.months[0]?.id || (cat === 'reguler' ? 'reg-m-juli' : 'm-juli'));
     setIsEditing(false);
+  };
+
+  const handleSwitchAcademicYear = (year: string) => {
+    const norm = normalizeAcademicYear(year);
+    setSelectedYear(norm);
+    const data = storageService.getKaldikData(activeCategory, norm);
+    setKaldik(data);
+    setBatchMonthId(data.months[0]?.id || (activeCategory === 'reguler' ? 'reg-m-juli' : 'm-juli'));
+    setIsEditing(false);
+  };
+
+  const handleAddCustomYear = (e: React.FormEvent) => {
+    e.preventDefault();
+    const norm = normalizeAcademicYear(newYearInput);
+    const updatedYears = storageService.addCustomKaldikYear(norm);
+    setAvailableYears(updatedYears);
+    setShowAddYearForm(false);
+    handleSwitchAcademicYear(norm);
+    showSavedMessage(`Tahun Ajaran ${norm} berhasil ditambahkan untuk Kaldik.`);
   };
 
   // Selected brush / quick input tool for Kaldik cells
@@ -81,15 +112,20 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
   };
 
   const handleSaveKaldik = () => {
-    storageService.saveKaldikData(kaldik, activeCategory);
+    storageService.saveKaldikData(kaldik, activeCategory, selectedYear);
+    setAvailableYears(storageService.getAvailableKaldikYears());
     setIsEditing(false);
-    showSavedMessage(`Kalender Pendidikan (${activeCategory === 'reguler' ? 'Kelas Reguler' : 'Kelas Tahfizh'}) berhasil disimpan.`);
+    showSavedMessage(
+      `Kalender Pendidikan (${activeCategory === 'reguler' ? 'Kelas Reguler' : 'Kelas Tahfizh'} • TA ${selectedYear}) berhasil disimpan.`
+    );
   };
 
   const handleResetKaldik = () => {
-    const fresh = storageService.resetKaldikData(activeCategory);
+    const fresh = storageService.resetKaldikData(activeCategory, selectedYear);
     setKaldik(fresh);
-    showSavedMessage(`Kalender Pendidikan (${activeCategory === 'reguler' ? 'Kelas Reguler' : 'Kelas Tahfizh'}) dikembalikan ke data standar.`);
+    showSavedMessage(
+      `Kalender Pendidikan (${activeCategory === 'reguler' ? 'Kelas Reguler' : 'Kelas Tahfizh'} • TA ${selectedYear}) dikembalikan ke data standar.`
+    );
   };
 
   const handleCellTextChange = (monthId: string, day: number, newText: string) => {
@@ -198,17 +234,21 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
 
   const handleExportKaldikExcel = () => {
     const wb = XLSX.utils.book_new();
-    const headerRow = ['NO', 'BULAN', ...Array.from({ length: 31 }, (_, i) => String(i + 1))];
+    const headerRow =
+      activeCategory === 'reguler'
+        ? ['Bulan / Tgl.', ...Array.from({ length: 31 }, (_, i) => String(i + 1))]
+        : ['NO', 'BULAN', ...Array.from({ length: 31 }, (_, i) => String(i + 1))];
     const rows: (string | number)[][] = [
       [kaldik.title],
       [kaldik.schoolName],
-      [`${kaldik.academicYear} - ${kaldik.semesterLabel}`],
-      [],
+      [kaldik.academicYear],
+      [kaldik.semesterLabel],
       headerRow
     ];
 
     kaldik.months.forEach((m, idx) => {
-      const r: (string | number)[] = [idx + 1, m.monthName];
+      const r: (string | number)[] =
+        activeCategory === 'reguler' ? [m.monthName] : [idx + 1, m.monthName];
       for (let d = 1; d <= 31; d++) {
         const cell = m.days[d];
         r.push(cell?.style === 'invalid_black' ? 'X' : cell?.text || '');
@@ -217,79 +257,118 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
     });
 
     rows.push([]);
-    const tmLabel = activeCategory === 'reguler' ? 'TM (2 TM/Pekan)' : 'Jam';
-    rows.push([]);
-    rows.push([`PERHITUNGAN HARI & ${activeCategory === 'reguler' ? 'TM' : 'JAM'} EFEKTIF SEMESTER 1`]);
-    rows.push([
-      'Bulan',
-      'Pekan 1 (Hari)', 'Pekan 2 (Hari)', 'Pekan 3 (Hari)', 'Pekan 4 (Hari)', 'Pekan 5 (Hari)',
-      'Jml Hari Efektif', 'Jml Pekan Efektif',
-      `Pekan 1 (${tmLabel})`, `Pekan 2 (${tmLabel})`, `Pekan 3 (${tmLabel})`, `Pekan 4 (${tmLabel})`, `Pekan 5 (${tmLabel})`,
-      `Jml ${activeCategory === 'reguler' ? 'TM' : 'Jam'} Efektif`, 'Jml Pekan Efektif'
-    ]);
-    kaldik.semester1Effective.forEach(item => {
-      const validWeeks = item.weeks.filter((w): w is number => typeof w === 'number' && w > 0);
-      const sumDays = validWeeks.reduce((a, b) => a + b, 0);
-      const jamList = item.jamWeeks || [null, null, null, null, null];
-      const validJam = jamList.filter((w): w is number => typeof w === 'number' && w > 0);
-      const sumJam = validJam.reduce((a, b) => a + b, 0);
-      rows.push([
-        item.monthName,
-        item.weeks[0] ?? '-',
-        item.weeks[1] ?? '-',
-        item.weeks[2] ?? '-',
-        item.weeks[3] ?? '-',
-        item.weeks[4] ?? '-',
-        sumDays,
-        validWeeks.length,
-        jamList[0] ?? '-',
-        jamList[1] ?? '-',
-        jamList[2] ?? '-',
-        jamList[3] ?? '-',
-        jamList[4] ?? '-',
-        sumJam,
-        validJam.length
-      ]);
-    });
+    if (activeCategory === 'reguler') {
+      const buildHorizontalEffectiveRows = (
+        title: string,
+        effList: typeof kaldik.semester1Effective
+      ) => {
+        rows.push([title]);
+        const mHeader: (string | number)[] = [];
+        const wHeader: (string | number)[] = [];
+        const vRow: (string | number)[] = [];
+        const sumRow: (string | number)[] = [];
+        let grandTotal = 0;
 
-    rows.push([]);
-    rows.push([`PERHITUNGAN HARI & ${activeCategory === 'reguler' ? 'TM' : 'JAM'} EFEKTIF SEMESTER 2`]);
-    rows.push([
-      'Bulan',
-      'Pekan 1 (Hari)', 'Pekan 2 (Hari)', 'Pekan 3 (Hari)', 'Pekan 4 (Hari)', 'Pekan 5 (Hari)',
-      'Jml Hari Efektif', 'Jml Pekan Efektif',
-      `Pekan 1 (${tmLabel})`, `Pekan 2 (${tmLabel})`, `Pekan 3 (${tmLabel})`, `Pekan 4 (${tmLabel})`, `Pekan 5 (${tmLabel})`,
-      `Jml ${activeCategory === 'reguler' ? 'TM' : 'Jam'} Efektif`, 'Jml Pekan Efektif'
-    ]);
-    kaldik.semester2Effective.forEach(item => {
-      const validWeeks = item.weeks.filter((w): w is number => typeof w === 'number' && w > 0);
-      const sumDays = validWeeks.reduce((a, b) => a + b, 0);
-      const jamList = item.jamWeeks || [null, null, null, null, null];
-      const validJam = jamList.filter((w): w is number => typeof w === 'number' && w > 0);
-      const sumJam = validJam.reduce((a, b) => a + b, 0);
+        effList.forEach(item => {
+          mHeader.push(item.monthName, '', '', '', '');
+          wHeader.push(1, 2, 3, 4, 5);
+          let monthSum = 0;
+          item.weeks.forEach(w => {
+            vRow.push(typeof w === 'number' && w > 0 ? w : '');
+            if (typeof w === 'number' && w > 0) monthSum += w;
+          });
+          grandTotal += monthSum;
+          sumRow.push(monthSum, '', '', '', '');
+        });
+        mHeader.push('JML');
+        wHeader.push('');
+        vRow.push(grandTotal);
+        sumRow.push('');
+        rows.push(mHeader, wHeader, vRow, sumRow);
+      };
+
+      buildHorizontalEffectiveRows(
+        "HARI EFEKTIF PEMBELAJARAN AL QUR'AN SEMESTER 1",
+        kaldik.semester1Effective
+      );
+      rows.push([]);
+      buildHorizontalEffectiveRows(
+        "HARI EFEKTIF PEMBELAJARAN AL QUR'AN SEMESTER 2",
+        kaldik.semester2Effective
+      );
+    } else {
+      rows.push(['PERHITUNGAN HARI & JAM EFEKTIF SEMESTER 1']);
       rows.push([
-        item.monthName,
-        item.weeks[0] ?? '-',
-        item.weeks[1] ?? '-',
-        item.weeks[2] ?? '-',
-        item.weeks[3] ?? '-',
-        item.weeks[4] ?? '-',
-        sumDays,
-        validWeeks.length,
-        jamList[0] ?? '-',
-        jamList[1] ?? '-',
-        jamList[2] ?? '-',
-        jamList[3] ?? '-',
-        jamList[4] ?? '-',
-        sumJam,
-        validJam.length
+        'Bulan',
+        'Pekan 1 (Hari)', 'Pekan 2 (Hari)', 'Pekan 3 (Hari)', 'Pekan 4 (Hari)', 'Pekan 5 (Hari)',
+        'Jml Hari Efektif', 'Jml Pekan Efektif',
+        'Pekan 1 (Jam)', 'Pekan 2 (Jam)', 'Pekan 3 (Jam)', 'Pekan 4 (Jam)', 'Pekan 5 (Jam)',
+        'Jml Jam Efektif', 'Jml Pekan Efektif'
       ]);
-    });
+      kaldik.semester1Effective.forEach(item => {
+        const validWeeks = item.weeks.filter((w): w is number => typeof w === 'number' && w > 0);
+        const sumDays = validWeeks.reduce((a, b) => a + b, 0);
+        const jamList = item.jamWeeks || [null, null, null, null, null];
+        const validJam = jamList.filter((w): w is number => typeof w === 'number' && w > 0);
+        const sumJam = validJam.reduce((a, b) => a + b, 0);
+        rows.push([
+          item.monthName,
+          item.weeks[0] ?? '-',
+          item.weeks[1] ?? '-',
+          item.weeks[2] ?? '-',
+          item.weeks[3] ?? '-',
+          item.weeks[4] ?? '-',
+          sumDays,
+          validWeeks.length,
+          jamList[0] ?? '-',
+          jamList[1] ?? '-',
+          jamList[2] ?? '-',
+          jamList[3] ?? '-',
+          jamList[4] ?? '-',
+          sumJam,
+          validJam.length
+        ]);
+      });
+
+      rows.push([]);
+      rows.push(['PERHITUNGAN HARI & JAM EFEKTIF SEMESTER 2']);
+      rows.push([
+        'Bulan',
+        'Pekan 1 (Hari)', 'Pekan 2 (Hari)', 'Pekan 3 (Hari)', 'Pekan 4 (Hari)', 'Pekan 5 (Hari)',
+        'Jml Hari Efektif', 'Jml Pekan Efektif',
+        'Pekan 1 (Jam)', 'Pekan 2 (Jam)', 'Pekan 3 (Jam)', 'Pekan 4 (Jam)', 'Pekan 5 (Jam)',
+        'Jml Jam Efektif', 'Jml Pekan Efektif'
+      ]);
+      kaldik.semester2Effective.forEach(item => {
+        const validWeeks = item.weeks.filter((w): w is number => typeof w === 'number' && w > 0);
+        const sumDays = validWeeks.reduce((a, b) => a + b, 0);
+        const jamList = item.jamWeeks || [null, null, null, null, null];
+        const validJam = jamList.filter((w): w is number => typeof w === 'number' && w > 0);
+        const sumJam = validJam.reduce((a, b) => a + b, 0);
+        rows.push([
+          item.monthName,
+          item.weeks[0] ?? '-',
+          item.weeks[1] ?? '-',
+          item.weeks[2] ?? '-',
+          item.weeks[3] ?? '-',
+          item.weeks[4] ?? '-',
+          sumDays,
+          validWeeks.length,
+          jamList[0] ?? '-',
+          jamList[1] ?? '-',
+          jamList[2] ?? '-',
+          jamList[3] ?? '-',
+          jamList[4] ?? '-',
+          sumJam,
+          validJam.length
+        ]);
+      });
+    }
 
     const ws = XLSX.utils.aoa_to_sheet(rows);
     const sheetName = activeCategory === 'reguler' ? 'Kaldik Reguler' : 'Kaldik Ummi';
     XLSX.utils.book_append_sheet(wb, ws, sheetName);
-    const fileName = `Kaldik_${activeCategory === 'reguler' ? 'Reguler_Non_Tahfizh' : 'Metode_Ummi'}_${kaldik.academicYear.replace(/[^a-zA-Z0-9]/g, '_')}.xlsx`;
+    const fileName = `Kaldik_${activeCategory === 'reguler' ? 'Reguler' : 'Tahfizh_Ummi'}_${selectedYear.replace('/', '_')}.xlsx`;
     XLSX.writeFile(wb, fileName);
   };
 
@@ -373,8 +452,8 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Category Tab Selector: Kaldik Kelas Tahfizh vs Kaldik Kelas Reguler */}
-      <div className="no-print bg-slate-900 p-2 rounded-xl border border-slate-800 flex flex-wrap items-center justify-between gap-3 shadow-md">
+      {/* Category & Tahun Ajaran Selector Bar */}
+      <div className="no-print bg-slate-900 p-2.5 rounded-xl border border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-md">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -386,7 +465,7 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
             }`}
           >
             <BookOpen className="w-4 h-4" />
-            <span>Kaldik Kelas Tahfizh (Al-Qur&apos;an Metode Ummi)</span>
+            <span>Kaldik Kelas Tahfizh</span>
           </button>
           <button
             type="button"
@@ -398,33 +477,90 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
             }`}
           >
             <GraduationCap className="w-4 h-4" />
-            <span>Kaldik Kelas Reguler (Non-Tahfizh / Akademik)</span>
+            <span>Kaldik Kelas Reguler (Al-Qur&apos;an Metode Ummi)</span>
           </button>
         </div>
 
-        <div className="text-xs text-slate-400 px-2 flex items-center gap-2">
-          <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-          <span className="text-[11px] sm:text-xs">
-            Mode Aktif: <strong className="text-slate-100">{activeCategory === 'reguler' ? 'Kelas Reguler (Akademik Sekolah)' : 'Kelas Tahfizh (Al-Qur\'an Ummi)'}</strong>
+        {/* Tahun Ajaran Switcher */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
+            <Calendar className="w-3.5 h-3.5 text-[#D4AF37]" />
+            Tahun Ajaran:
           </span>
+          <select
+            value={selectedYear}
+            onChange={e => handleSwitchAcademicYear(e.target.value)}
+            className="bg-slate-800 border border-slate-700 text-white rounded-lg px-3 py-1.5 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#D4AF37] cursor-pointer"
+          >
+            {availableYears.map(yr => (
+              <option key={yr} value={yr}>
+                TA {yr}
+              </option>
+            ))}
+          </select>
+
+          {canEdit && !showAddYearForm && (
+            <button
+              type="button"
+              onClick={() => {
+                const lastYear = availableYears[availableYears.length - 1] || '2028/2029';
+                const endY = parseInt(lastYear.split('/')[1] || '2029', 10);
+                setNewYearInput(`${endY}/${endY + 1}`);
+                setShowAddYearForm(true);
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[#D4AF37] border border-slate-700 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+              title="Tambah Tahun Ajaran baru"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Tahun Baru</span>
+            </button>
+          )}
+
+          {canEdit && showAddYearForm && (
+            <form onSubmit={handleAddCustomYear} className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={newYearInput}
+                onChange={e => setNewYearInput(e.target.value)}
+                placeholder="2029/2030"
+                className="w-24 bg-slate-800 border border-[#D4AF37] text-white rounded-lg px-2 py-1 text-xs font-bold focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="px-2.5 py-1 rounded-lg bg-[#D4AF37] text-slate-950 font-bold text-[11px] cursor-pointer"
+              >
+                Tambah
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAddYearForm(false)}
+                className="px-2 py-1 rounded-lg bg-slate-700 text-slate-200 text-[11px] cursor-pointer"
+              >
+                Batal
+              </button>
+            </form>
+          )}
         </div>
       </div>
 
       {/* Top Action Bar */}
       <div className="no-print bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <Calendar className="w-5 h-5 text-[#D4AF37]" />
             <h2 className="text-base sm:text-lg font-bold text-slate-800">
               {activeCategory === 'reguler'
-                ? 'Kalender Pendidikan Kelas Reguler (Non-Tahfizh)'
-                : "Kalender Pendidikan Al-Qur'an Metode Ummi (Kaldik Tahfizh)"}
+                ? "Kalender Pendidikan Al-Qur'an Metode Ummi — Kelas Reguler"
+                : "Kalender Pendidikan Al-Qur'an Metode Ummi — Kelas Tahfizh"}
             </h2>
+            <span className="px-2.5 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 text-xs font-extrabold">
+              TA {selectedYear}
+            </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
             {activeCategory === 'reguler'
-              ? 'Agenda akademik KBM reguler, penilaian ASTS/ASAS/ASAT, libur umum, dan perhitungan pekan & jam efektif reguler.'
-              : 'Jadwal hari efektif, agenda munaqosyah & ujian Ummi, libur semester, serta perhitungan pekan & jam efektif tahfizh.'}
+              ? `Jadwal pembelajaran reguler (2x pertemuan/pekan) dan perhitungan hari efektif khusus Tahun Ajaran ${selectedYear}.`
+              : `Jadwal hari efektif harian, munaqosyah & ujian Ummi kelas tahfizh khusus Tahun Ajaran ${selectedYear}.`}
           </p>
         </div>
 
@@ -432,7 +568,7 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
           {onOpenQuickView && (
             <button
               type="button"
-              onClick={onOpenQuickView}
+              onClick={() => onOpenQuickView(activeCategory, selectedYear)}
               className="px-3.5 py-2 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
             >
               <Eye className="w-3.5 h-3.5 text-indigo-700" />
@@ -464,7 +600,7 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setKaldik(storageService.getKaldikData(activeCategory));
+                      setKaldik(storageService.getKaldikData(activeCategory, selectedYear));
                       setIsEditing(false);
                     }}
                     className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition cursor-pointer"
@@ -475,7 +611,7 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
                     type="button"
                     onClick={handleResetKaldik}
                     className="px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-semibold text-xs flex items-center gap-1 transition cursor-pointer"
-                    title="Kembalikan ke Kaldik Standar"
+                    title="Kembalikan ke Kaldik Standar Tahun Ajaran Ini"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Reset Standar</span>
@@ -653,93 +789,166 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
         </div>
       )}
 
-      {/* MAIN KALDIK SHEET (MATCHING UPLOADED IMAGE IMG_2918.jpeg) */}
+      {/* MAIN KALDIK SHEET */}
       <div className="bg-white p-4 sm:p-6 rounded-xl border border-slate-300 shadow-xs overflow-x-auto">
-        <div className="min-w-[1060px] space-y-4">
+        <div className="min-w-[1060px] space-y-3 kaldik-print-container">
           {/* Header Box */}
-          <div className="border-2 border-slate-800 p-3 bg-white">
-            <div className="text-center space-y-1">
-              {isEditing ? (
-                <div className="max-w-xl mx-auto space-y-1.5">
+          {activeCategory === 'reguler' ? (
+            <div className="space-y-1.5 bg-white">
+              <div className="text-center border-y-2 border-blue-500 py-1">
+                {isEditing ? (
                   <input
                     type="text"
                     value={kaldik.title}
                     onChange={e => setKaldik({ ...kaldik, title: e.target.value })}
-                    className="w-full text-center font-extrabold text-sm sm:text-base uppercase border border-amber-400 rounded px-2 py-1 bg-amber-50/40"
+                    className="w-full max-w-xl text-center font-extrabold text-sm sm:text-base uppercase border border-amber-400 rounded px-2 py-0.5 bg-amber-50/40"
                   />
-                  <input
-                    type="text"
-                    value={kaldik.schoolName}
-                    onChange={e => setKaldik({ ...kaldik, schoolName: e.target.value })}
-                    className="w-full text-center font-extrabold text-sm sm:text-base uppercase border border-amber-400 rounded px-2 py-1 bg-amber-50/40"
-                  />
-                </div>
-              ) : (
-                <>
-                  <h3 className="font-extrabold text-sm sm:text-base text-slate-900 tracking-wide uppercase">
+                ) : (
+                  <h3 className="font-extrabold text-sm sm:text-base text-slate-900 tracking-wide uppercase underline decoration-slate-900 underline-offset-4">
                     {kaldik.title}
                   </h3>
-                  <h4 className="font-extrabold text-sm sm:text-base text-slate-900 tracking-wide uppercase">
-                    {kaldik.schoolName}
-                  </h4>
-                </>
-              )}
-            </div>
-
-            <div className="mt-2 text-xs font-bold text-slate-900 space-y-0.5">
-              {isEditing ? (
-                <div className="flex flex-wrap items-center gap-3">
-                  <input
-                    type="text"
-                    value={kaldik.academicYear}
-                    onChange={e => setKaldik({ ...kaldik, academicYear: e.target.value })}
-                    className="font-bold text-xs border border-amber-400 rounded px-2 py-1 bg-amber-50/40"
-                  />
+                )}
+              </div>
+              <div className="text-center space-y-0.5">
+                {isEditing ? (
+                  <div className="max-w-md mx-auto space-y-1">
+                    <input
+                      type="text"
+                      value={kaldik.schoolName}
+                      onChange={e => setKaldik({ ...kaldik, schoolName: e.target.value })}
+                      className="w-full text-center font-extrabold text-xs sm:text-sm uppercase border border-amber-400 rounded px-2 py-0.5 bg-amber-50/40"
+                    />
+                    <input
+                      type="text"
+                      value={kaldik.academicYear}
+                      onChange={e => setKaldik({ ...kaldik, academicYear: e.target.value })}
+                      className="w-full text-center font-bold text-xs border border-amber-400 rounded px-2 py-0.5 bg-amber-50/40"
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <h4 className="font-extrabold text-xs sm:text-sm text-slate-900 tracking-wide uppercase">
+                      {kaldik.schoolName}
+                    </h4>
+                    <div className="text-xs font-extrabold text-slate-900">{kaldik.academicYear}</div>
+                  </>
+                )}
+              </div>
+              <div className="text-xs font-bold text-slate-900">
+                {isEditing ? (
                   <input
                     type="text"
                     value={kaldik.semesterLabel}
                     onChange={e => setKaldik({ ...kaldik, semesterLabel: e.target.value })}
-                    className="font-bold text-xs border border-amber-400 rounded px-2 py-1 bg-amber-50/40"
+                    className="font-bold text-xs border border-amber-400 rounded px-2 py-0.5 bg-amber-50/40"
                   />
-                </div>
-              ) : (
-                <>
-                  <div>{kaldik.academicYear}</div>
-                  <div>{kaldik.semesterLabel}</div>
-                </>
-              )}
+                ) : (
+                  kaldik.semesterLabel
+                )}
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="border-2 border-slate-800 p-3 bg-white">
+              <div className="text-center space-y-1">
+                {isEditing ? (
+                  <div className="max-w-xl mx-auto space-y-1.5">
+                    <input
+                      type="text"
+                      value={kaldik.title}
+                      onChange={e => setKaldik({ ...kaldik, title: e.target.value })}
+                      className="w-full text-center font-extrabold text-sm sm:text-base uppercase border border-amber-400 rounded px-2 py-1 bg-amber-50/40"
+                    />
+                    <input
+                      type="text"
+                      value={kaldik.schoolName}
+                      onChange={e => setKaldik({ ...kaldik, schoolName: e.target.value })}
+                      className="w-full text-center font-extrabold text-sm sm:text-base uppercase border border-amber-400 rounded px-2 py-1 bg-amber-50/40"
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <h3 className="font-extrabold text-sm sm:text-base text-slate-900 tracking-wide uppercase">
+                      {kaldik.title}
+                    </h3>
+                    <h4 className="font-extrabold text-sm sm:text-base text-slate-900 tracking-wide uppercase">
+                      {kaldik.schoolName}
+                    </h4>
+                  </>
+                )}
+              </div>
+
+              <div className="mt-2 text-xs font-bold text-slate-900 space-y-0.5">
+                {isEditing ? (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <input
+                      type="text"
+                      value={kaldik.academicYear}
+                      onChange={e => setKaldik({ ...kaldik, academicYear: e.target.value })}
+                      className="font-bold text-xs border border-amber-400 rounded px-2 py-1 bg-amber-50/40"
+                    />
+                    <input
+                      type="text"
+                      value={kaldik.semesterLabel}
+                      onChange={e => setKaldik({ ...kaldik, semesterLabel: e.target.value })}
+                      className="font-bold text-xs border border-amber-400 rounded px-2 py-1 bg-amber-50/40"
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <div>{kaldik.academicYear}</div>
+                    <div>{kaldik.semesterLabel}</div>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* 12 Months x 31 Days Grid Table */}
           <table className="w-full border-collapse border-2 border-slate-800 text-[11px]">
             <thead>
-              <tr className="bg-[#BDD7EE] text-slate-900 font-extrabold">
-                <th rowSpan={2} className="border border-slate-800 px-1.5 py-1 text-center w-8">
-                  NO
-                </th>
-                <th rowSpan={2} className="border border-slate-800 px-2.5 py-1 text-center w-28">
-                  BULAN
-                </th>
-                <th colSpan={31} className="border border-slate-800 py-1 text-center tracking-wider">
-                  TANGGAL
-                </th>
-              </tr>
-              <tr className="bg-[#BDD7EE] text-slate-900 font-bold">
-                {Array.from({ length: 31 }, (_, i) => i + 1).map(d => (
-                  <th key={d} className="border border-slate-800 px-0.5 py-1 text-center w-7">
-                    {d}
+              {activeCategory === 'reguler' ? (
+                <tr className="bg-slate-200 text-slate-900 font-extrabold">
+                  <th className="border border-slate-800 px-2.5 py-1 text-left w-28">
+                    Bulan / Tgl.
                   </th>
-                ))}
-              </tr>
+                  {Array.from({ length: 31 }, (_, i) => i + 1).map(d => (
+                    <th key={d} className="border border-slate-800 px-0.5 py-1 text-center w-7">
+                      {d}
+                    </th>
+                  ))}
+                </tr>
+              ) : (
+                <>
+                  <tr className="bg-[#BDD7EE] text-slate-900 font-extrabold">
+                    <th rowSpan={2} className="border border-slate-800 px-1.5 py-1 text-center w-8">
+                      NO
+                    </th>
+                    <th rowSpan={2} className="border border-slate-800 px-2.5 py-1 text-center w-28">
+                      BULAN
+                    </th>
+                    <th colSpan={31} className="border border-slate-800 py-1 text-center tracking-wider">
+                      TANGGAL
+                    </th>
+                  </tr>
+                  <tr className="bg-[#BDD7EE] text-slate-900 font-bold">
+                    {Array.from({ length: 31 }, (_, i) => i + 1).map(d => (
+                      <th key={d} className="border border-slate-800 px-0.5 py-1 text-center w-7">
+                        {d}
+                      </th>
+                    ))}
+                  </tr>
+                </>
+              )}
             </thead>
             <tbody>
               {kaldik.months.map((month, mIdx) => (
                 <tr key={month.id} className="h-6">
-                  <td className="border border-slate-800 text-center font-bold text-slate-900 bg-white">
-                    {mIdx + 1}
-                  </td>
-                  <td className="border border-slate-800 px-2 font-bold text-slate-900 bg-white whitespace-nowrap">
+                  {activeCategory !== 'reguler' && (
+                    <td className="border border-slate-800 text-center font-bold text-slate-900 bg-white">
+                      {mIdx + 1}
+                    </td>
+                  )}
+                  <td className="border border-slate-800 px-2 font-semibold text-slate-900 bg-white whitespace-nowrap">
                     {isEditing ? (
                       <input
                         type="text"
@@ -809,498 +1018,808 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
             </tbody>
           </table>
 
-          {/* Bottom Section: Keterangan (Left), Signature + Effective Weeks (Right) */}
-          <div className="grid grid-cols-12 gap-4 pt-1 items-start">
-            {/* Left: Keterangan Legend Table */}
-            <div className="col-span-5">
-              <table className="w-full border-collapse border-2 border-slate-800 text-[11px]">
-                <thead>
-                  <tr className="bg-[#BDD7EE]">
-                    <th colSpan={6} className="border border-slate-800 px-2 py-1 text-left font-bold text-slate-900">
-                      Keterangan :
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {Array.from({ length: maxLegendRows }, (_, idx) => {
-                    const left = leftLegends[idx];
-                    const right = rightLegends[idx];
-                    return (
-                      <tr key={idx} className="h-5">
-                        <td className="border border-slate-800 px-1.5 font-bold text-slate-900 w-11">
-                          {left ? (
-                            isEditing ? (
-                              <input
-                                type="text"
-                                value={left.code}
-                                onChange={e => {
-                                  const v = e.target.value;
-                                  setKaldik(prev => ({
-                                    ...prev,
-                                    legends: prev.legends.map(l => (l.id === left.id ? { ...l, code: v } : l))
-                                  }));
-                                }}
-                                className="w-full font-bold bg-amber-50/40 text-[10px]"
-                              />
-                            ) : (
-                              left.code
-                            )
-                          ) : (
-                            ''
-                          )}
-                        </td>
-                        <td className="border border-slate-800 px-1 text-center w-4">{left ? ':' : ''}</td>
-                        <td className="border border-slate-800 px-1.5 text-slate-900">
-                          {left ? (
-                            isEditing ? (
-                              <input
-                                type="text"
-                                value={left.description}
-                                onChange={e => {
-                                  const v = e.target.value;
-                                  setKaldik(prev => ({
-                                    ...prev,
-                                    legends: prev.legends.map(l =>
-                                      l.id === left.id ? { ...l, description: v } : l
-                                    )
-                                  }));
-                                }}
-                                className="w-full bg-amber-50/40 text-[10px]"
-                              />
-                            ) : (
-                              left.description
-                            )
-                          ) : (
-                            ''
-                          )}
-                        </td>
+          {activeCategory === 'reguler' ? (
+            <>
+              {/* Reguler Bottom Part 1: Keterangan (Left/Mid) & Koordinator Signature (Right) matching reference screenshot */}
+              <div className="grid grid-cols-12 gap-4 pt-2 items-start text-[11px] text-slate-900">
+                <div className="col-span-8">
+                  <div className="font-bold mb-1">Keterangan :</div>
+                  <table className="w-full border-collapse text-[11px]">
+                    <tbody>
+                      {Array.from({ length: maxLegendRows }, (_, idx) => {
+                        const left = leftLegends[idx];
+                        const right = rightLegends[idx];
+                        return (
+                          <tr key={idx} className="h-5">
+                            <td className="px-1 font-semibold w-10">
+                              {left ? (
+                                isEditing ? (
+                                  <input
+                                    type="text"
+                                    value={left.code}
+                                    onChange={e => {
+                                      const v = e.target.value;
+                                      setKaldik(prev => ({
+                                        ...prev,
+                                        legends: prev.legends.map(l => (l.id === left.id ? { ...l, code: v } : l))
+                                      }));
+                                    }}
+                                    className="w-full font-bold bg-amber-50/40 text-[10px] border border-amber-300 rounded px-0.5"
+                                  />
+                                ) : (
+                                  left.code
+                                )
+                              ) : (
+                                ''
+                              )}
+                            </td>
+                            <td className="px-1 w-3 text-center">{left ? ':' : ''}</td>
+                            <td className="px-1 w-56">
+                              {left ? (
+                                isEditing ? (
+                                  <input
+                                    type="text"
+                                    value={left.description}
+                                    onChange={e => {
+                                      const v = e.target.value;
+                                      setKaldik(prev => ({
+                                        ...prev,
+                                        legends: prev.legends.map(l =>
+                                          l.id === left.id ? { ...l, description: v } : l
+                                        )
+                                      }));
+                                    }}
+                                    className="w-full bg-amber-50/40 text-[10px] border border-amber-300 rounded px-1"
+                                  />
+                                ) : (
+                                  left.description
+                                )
+                              ) : (
+                                ''
+                              )}
+                            </td>
 
-                        <td className="border border-slate-800 px-1.5 font-bold text-slate-900 w-12">
-                          {right ? (
-                            isEditing ? (
-                              <input
-                                type="text"
-                                value={right.code}
-                                onChange={e => {
-                                  const v = e.target.value;
-                                  setKaldik(prev => ({
-                                    ...prev,
-                                    legends: prev.legends.map(l => (l.id === right.id ? { ...l, code: v } : l))
-                                  }));
-                                }}
-                                className="w-full font-bold bg-amber-50/40 text-[10px]"
-                              />
-                            ) : (
-                              right.code
-                            )
-                          ) : (
-                            ''
-                          )}
-                        </td>
-                        <td className="border border-slate-800 px-1 text-center w-4">{right ? ':' : ''}</td>
-                        <td className="border border-slate-800 px-1.5 text-slate-900">
-                          {right ? (
-                            isEditing ? (
-                              <input
-                                type="text"
-                                value={right.description}
-                                onChange={e => {
-                                  const v = e.target.value;
-                                  setKaldik(prev => ({
-                                    ...prev,
-                                    legends: prev.legends.map(l =>
-                                      l.id === right.id ? { ...l, description: v } : l
-                                    )
-                                  }));
-                                }}
-                                className="w-full bg-amber-50/40 text-[10px]"
-                              />
-                            ) : (
-                              right.description
-                            )
-                          ) : (
-                            ''
-                          )}
+                            <td className="px-1 font-semibold w-12">
+                              {right ? (
+                                isEditing ? (
+                                  <input
+                                    type="text"
+                                    value={right.code}
+                                    onChange={e => {
+                                      const v = e.target.value;
+                                      setKaldik(prev => ({
+                                        ...prev,
+                                        legends: prev.legends.map(l => (l.id === right.id ? { ...l, code: v } : l))
+                                      }));
+                                    }}
+                                    className="w-full font-bold bg-amber-50/40 text-[10px] border border-amber-300 rounded px-0.5"
+                                  />
+                                ) : (
+                                  right.code
+                                )
+                              ) : (
+                                ''
+                              )}
+                            </td>
+                            <td className="px-1 w-3 text-center">{right ? ':' : ''}</td>
+                            <td className="px-1">
+                              {right ? (
+                                isEditing ? (
+                                  <input
+                                    type="text"
+                                    value={right.description}
+                                    onChange={e => {
+                                      const v = e.target.value;
+                                      setKaldik(prev => ({
+                                        ...prev,
+                                        legends: prev.legends.map(l =>
+                                          l.id === right.id ? { ...l, description: v } : l
+                                        )
+                                      }));
+                                    }}
+                                    className="w-full bg-amber-50/40 text-[10px] border border-amber-300 rounded px-1"
+                                  />
+                                ) : (
+                                  right.description
+                                )
+                              ) : (
+                                ''
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Right: Koordinator Al Qur'an Signature (exact placement matching reference) */}
+                <div className="col-span-4 pt-4 text-left pl-6 space-y-1">
+                  {isEditing ? (
+                    <div className="space-y-1 max-w-xs">
+                      <input
+                        type="text"
+                        value={kaldik.signPlaceDate}
+                        onChange={e => setKaldik({ ...kaldik, signPlaceDate: e.target.value })}
+                        placeholder="Tempat, Tanggal"
+                        className="w-full border border-amber-400 rounded px-1.5 py-0.5 text-xs bg-amber-50/40"
+                      />
+                      <input
+                        type="text"
+                        value={kaldik.signRoleTitle}
+                        onChange={e => setKaldik({ ...kaldik, signRoleTitle: e.target.value })}
+                        placeholder="Jabatan"
+                        className="w-full border border-amber-400 rounded px-1.5 py-0.5 text-xs font-bold bg-amber-50/40"
+                      />
+                      <div className="h-12" />
+                      <input
+                        type="text"
+                        value={kaldik.signCoordinatorName}
+                        onChange={e => setKaldik({ ...kaldik, signCoordinatorName: e.target.value })}
+                        placeholder="Nama Koordinator"
+                        className="w-full border border-amber-400 rounded px-1.5 py-0.5 text-xs font-bold bg-amber-50/40"
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      <div>{kaldik.signPlaceDate}</div>
+                      <div className="font-semibold">{kaldik.signRoleTitle || "Koordinator Al Qur'an"}</div>
+                      <div className="h-14" />
+                      <div className="font-bold">({kaldik.signCoordinatorName || 'Muh. Yusrie Alfian, S.Ag'})</div>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Reguler Bottom Part 2: HARI EFEKTIF PEMBELAJARAN AL QUR'AN SEMESTER 1 & SEMESTER 2 */}
+              <div className="space-y-3 pt-3 pl-8 pr-2">
+                {/* SEMESTER 1 */}
+                <div>
+                  <div className="text-[11px] font-extrabold text-slate-900 mb-1 uppercase">
+                    HARI EFEKTIF PEMBELAJARAN AL QUR&apos;AN SEMESTER 1
+                  </div>
+                  <table className="w-full border-collapse border-2 border-slate-800 text-[11px] text-slate-900">
+                    <thead>
+                      <tr className="bg-slate-200 font-bold">
+                        {kaldik.semester1Effective.map(m => (
+                          <th key={m.monthName} colSpan={5} className="border border-slate-800 py-0.5 text-center">
+                            {m.monthName}
+                          </th>
+                        ))}
+                        <th rowSpan={2} className="border border-slate-800 px-2 py-0.5 text-center w-12">
+                          JML
+                        </th>
+                      </tr>
+                      <tr className="bg-white font-semibold">
+                        {kaldik.semester1Effective.map(m =>
+                          [1, 2, 3, 4, 5].map(w => (
+                            <th key={`${m.monthName}-w-${w}`} className="border border-slate-800 py-0.5 text-center w-6">
+                              {w}
+                            </th>
+                          ))
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr className="h-6">
+                        {kaldik.semester1Effective.map((m, mIdx) =>
+                          [0, 1, 2, 3, 4].map(wIdx => (
+                            <td key={`${m.monthName}-v-${wIdx}`} className="border border-slate-800 text-center p-0 font-semibold">
+                              {isEditing ? (
+                                <input
+                                  type="text"
+                                  value={m.weeks[wIdx] ?? ''}
+                                  onChange={e => handleEffectiveWeekChange(1, mIdx, wIdx, e.target.value, false)}
+                                  className="w-full h-6 text-center bg-amber-50/50 text-[11px] focus:outline-none"
+                                />
+                              ) : (
+                                m.weeks[wIdx] ?? ''
+                              )}
+                            </td>
+                          ))
+                        )}
+                        <td rowSpan={2} className="border border-slate-800 text-center font-extrabold text-xs bg-white">
+                          {sem1Stats.totalDays}
                         </td>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Right: Effective Days & Hours Calculation Tables (Semester 1 & Semester 2) */}
-            <div className="col-span-7 space-y-3">
-              {/* Semester 1: Perhitungan Hari & Jam Efektif */}
-              <div>
-                <div className="text-[11px] font-bold text-slate-900 mb-1 flex items-center justify-between">
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-blue-600 inline-block" />
-                    <span>Perhitungan Hari &amp; {activeCategory === 'reguler' ? 'Tatap Muka (2 TM/Pekan)' : 'Jam'} Efektif — Semester 1 (Gasal)</span>
-                  </span>
-                  <span className="text-[10px] text-slate-500 font-semibold">Tahun Ajaran {kaldik.academicYear}</span>
+                      <tr className="h-6 font-bold bg-white">
+                        {kaldik.semester1Effective.map(m => {
+                          const sum = m.weeks
+                            .filter((w): w is number => typeof w === 'number' && w > 0)
+                            .reduce((a, b) => a + b, 0);
+                          return (
+                            <td key={`${m.monthName}-sum`} colSpan={5} className="border border-slate-800 text-center">
+                              {sum}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
-                <table className="w-full border-collapse border-2 border-slate-800 text-[10px]">
-                  <thead>
-                    <tr className="bg-[#BDD7EE] text-slate-900 font-bold">
-                      <th rowSpan={2} className="border border-slate-800 px-1.5 py-0.5 text-left">
-                        Semester 1
-                      </th>
-                      <th colSpan={5} className="border border-slate-800 px-1 py-0.5 text-center">
-                        Pekan ke- (Hari)
-                      </th>
-                      <th rowSpan={2} className="border border-slate-800 px-1 py-0.5 text-center leading-tight">
-                        Jml Hari
-                        <br />
-                        Efektif
-                      </th>
-                      <th rowSpan={2} className="border border-slate-800 px-1 py-0.5 text-center leading-tight">
-                        Jml Pekan
-                        <br />
-                        Efektif
-                      </th>
-                      <th colSpan={5} className="border border-slate-800 px-1 py-0.5 text-center">
-                        Pekan ke- ({activeCategory === 'reguler' ? 'TM: 2 TM/Pekan' : 'Jam'})
-                      </th>
-                      <th rowSpan={2} className="border border-slate-800 px-1 py-0.5 text-center leading-tight">
-                        {activeCategory === 'reguler' ? 'Jml TM' : 'Jml Jam'}
-                        <br />
-                        Efektif
-                      </th>
-                      <th rowSpan={2} className="border border-slate-800 px-1 py-0.5 text-center leading-tight">
-                        Jml Pekan
-                        <br />
-                        Efektif
-                      </th>
-                    </tr>
-                    <tr className="bg-[#BDD7EE] text-slate-900 font-bold">
-                      {[1, 2, 3, 4, 5].map(w => (
-                        <th key={`d-${w}`} className="border border-slate-800 px-1 py-0.5 text-center w-5">
-                          {w}
-                        </th>
-                      ))}
-                      {[1, 2, 3, 4, 5].map(w => (
-                        <th key={`j-${w}`} className="border border-slate-800 px-1 py-0.5 text-center w-5">
-                          {w}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {kaldik.semester1Effective.map((row, rIdx) => {
-                      const validDays = row.weeks.filter((w): w is number => typeof w === 'number' && w > 0);
-                      const sumDays = validDays.reduce((a, b) => a + b, 0);
-                      const countWeeks = validDays.length;
 
-                      const jamList = row.jamWeeks || [null, null, null, null, null];
-                      const validJam = jamList.filter((w): w is number => typeof w === 'number' && w > 0);
-                      const sumJam = validJam.reduce((a, b) => a + b, 0);
-                      const countJamWeeks = validJam.length;
-
-                      return (
-                        <tr key={row.monthName} className="h-5">
-                          <td className="border border-slate-800 px-1.5 font-semibold text-slate-900">
-                            {row.monthName}
-                          </td>
-                          {[0, 1, 2, 3, 4].map(wIdx => (
-                            <td key={`sd-${wIdx}`} className="border border-slate-800 text-center p-0">
-                              {isEditing ? (
-                                <input
-                                  type="text"
-                                  value={row.weeks[wIdx] ?? ''}
-                                  onChange={e =>
-                                    handleEffectiveWeekChange(1, rIdx, wIdx, e.target.value, false)
-                                  }
-                                  className="w-full text-center bg-amber-50/40 text-[10px]"
-                                />
-                              ) : (
-                                row.weeks[wIdx] ?? '-'
-                              )}
-                            </td>
-                          ))}
-                          <td className="border border-slate-800 text-center font-bold bg-slate-50">
-                            {sumDays}
-                          </td>
-                          <td className="border border-slate-800 text-center font-bold bg-slate-50">
-                            {countWeeks}
-                          </td>
-
-                          {[0, 1, 2, 3, 4].map(wIdx => (
-                            <td key={`sj-${wIdx}`} className="border border-slate-800 text-center p-0">
-                              {isEditing ? (
-                                <input
-                                  type="text"
-                                  value={jamList[wIdx] ?? ''}
-                                  onChange={e =>
-                                    handleEffectiveWeekChange(1, rIdx, wIdx, e.target.value, true)
-                                  }
-                                  className="w-full text-center bg-amber-50/40 text-[10px]"
-                                />
-                              ) : (
-                                jamList[wIdx] ?? '-'
-                              )}
-                            </td>
-                          ))}
-                          <td className="border border-slate-800 text-center font-bold bg-slate-50">
-                            {sumJam}
-                          </td>
-                          <td className="border border-slate-800 text-center font-bold bg-slate-50">
-                            {countJamWeeks}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                    <tr className="bg-[#BDD7EE] font-extrabold text-slate-900 h-5">
-                      <td colSpan={6} className="border border-slate-800 text-center">
-                        Total Semester 1
-                      </td>
-                      <td className="border border-slate-800 text-center">{sem1Stats.totalDays} Hari</td>
-                      <td className="border border-slate-800 text-center">{sem1Stats.totalWeeks} Pekan</td>
-                      <td colSpan={5} className="border border-slate-800 text-center">
-                        Total
-                      </td>
-                      <td className="border border-slate-800 text-center">{sem1Stats.totalJam} {activeCategory === 'reguler' ? 'TM' : 'Jam'}</td>
-                      <td className="border border-slate-800 text-center">{sem1Stats.totalJamWeeks} Pekan</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Semester 2: Perhitungan Hari & Jam Efektif (Matches Exactly Semester 1 Width & Structure) */}
-              <div>
-                <div className="text-[11px] font-bold text-slate-900 mb-1 flex items-center justify-between">
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-emerald-600 inline-block" />
-                    <span>Perhitungan Hari &amp; {activeCategory === 'reguler' ? 'Tatap Muka (2 TM/Pekan)' : 'Jam'} Efektif — Semester 2 (Genap)</span>
-                  </span>
-                  <span className="text-[10px] text-slate-500 font-semibold">Tahun Ajaran {kaldik.academicYear}</span>
-                </div>
-                <table className="w-full border-collapse border-2 border-slate-800 text-[10px]">
-                  <thead>
-                    <tr className="bg-[#BDD7EE] text-slate-900 font-bold">
-                      <th rowSpan={2} className="border border-slate-800 px-1.5 py-0.5 text-left">
-                        Semester 2
-                      </th>
-                      <th colSpan={5} className="border border-slate-800 px-1 py-0.5 text-center">
-                        Pekan ke- (Hari)
-                      </th>
-                      <th rowSpan={2} className="border border-slate-800 px-1 py-0.5 text-center leading-tight">
-                        Jml Hari
-                        <br />
-                        Efektif
-                      </th>
-                      <th rowSpan={2} className="border border-slate-800 px-1 py-0.5 text-center leading-tight">
-                        Jml Pekan
-                        <br />
-                        Efektif
-                      </th>
-                      <th colSpan={5} className="border border-slate-800 px-1 py-0.5 text-center">
-                        Pekan ke- ({activeCategory === 'reguler' ? 'TM: 2 TM/Pekan' : 'Jam'})
-                      </th>
-                      <th rowSpan={2} className="border border-slate-800 px-1 py-0.5 text-center leading-tight">
-                        {activeCategory === 'reguler' ? 'Jml TM' : 'Jml Jam'}
-                        <br />
-                        Efektif
-                      </th>
-                      <th rowSpan={2} className="border border-slate-800 px-1 py-0.5 text-center leading-tight">
-                        Jml Pekan
-                        <br />
-                        Efektif
-                      </th>
-                    </tr>
-                    <tr className="bg-[#BDD7EE] text-slate-900 font-bold">
-                      {[1, 2, 3, 4, 5].map(w => (
-                        <th key={`d2-${w}`} className="border border-slate-800 px-1 py-0.5 text-center w-5">
-                          {w}
-                        </th>
-                      ))}
-                      {[1, 2, 3, 4, 5].map(w => (
-                        <th key={`j2-${w}`} className="border border-slate-800 px-1 py-0.5 text-center w-5">
-                          {w}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {kaldik.semester2Effective.map((row, rIdx) => {
-                      const validDays = row.weeks.filter((w): w is number => typeof w === 'number' && w > 0);
-                      const sumDays = validDays.reduce((a, b) => a + b, 0);
-                      const countWeeks = validDays.length;
-
-                      const jamList = row.jamWeeks || [null, null, null, null, null];
-                      const validJam = jamList.filter((w): w is number => typeof w === 'number' && w > 0);
-                      const sumJam = validJam.reduce((a, b) => a + b, 0);
-                      const countJamWeeks = validJam.length;
-
-                      return (
-                        <tr key={row.monthName} className="h-5">
-                          <td className="border border-slate-800 px-1.5 font-semibold text-slate-900">
-                            {row.monthName}
-                          </td>
-                          {[0, 1, 2, 3, 4].map(wIdx => (
-                            <td key={`sd2-${wIdx}`} className="border border-slate-800 text-center p-0">
-                              {isEditing ? (
-                                <input
-                                  type="text"
-                                  value={row.weeks[wIdx] ?? ''}
-                                  onChange={e =>
-                                    handleEffectiveWeekChange(2, rIdx, wIdx, e.target.value, false)
-                                  }
-                                  className="w-full text-center bg-amber-50/40 text-[10px]"
-                                />
-                              ) : (
-                                row.weeks[wIdx] ?? '-'
-                              )}
-                            </td>
-                          ))}
-                          <td className="border border-slate-800 text-center font-bold bg-slate-50">
-                            {sumDays}
-                          </td>
-                          <td className="border border-slate-800 text-center font-bold bg-slate-50">
-                            {countWeeks}
-                          </td>
-
-                          {[0, 1, 2, 3, 4].map(wIdx => (
-                            <td key={`sj2-${wIdx}`} className="border border-slate-800 text-center p-0">
-                              {isEditing ? (
-                                <input
-                                  type="text"
-                                  value={jamList[wIdx] ?? ''}
-                                  onChange={e =>
-                                    handleEffectiveWeekChange(2, rIdx, wIdx, e.target.value, true)
-                                  }
-                                  className="w-full text-center bg-amber-50/40 text-[10px]"
-                                />
-                              ) : (
-                                jamList[wIdx] ?? '-'
-                              )}
-                            </td>
-                          ))}
-                          <td className="border border-slate-800 text-center font-bold bg-slate-50">
-                            {sumJam}
-                          </td>
-                          <td className="border border-slate-800 text-center font-bold bg-slate-50">
-                            {countJamWeeks}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                    <tr className="bg-[#BDD7EE] font-extrabold text-slate-900 h-5">
-                      <td colSpan={6} className="border border-slate-800 text-center">
-                        Total Semester 2
-                      </td>
-                      <td className="border border-slate-800 text-center">{sem2Stats.totalDays} Hari</td>
-                      <td className="border border-slate-800 text-center">{sem2Stats.totalWeeks} Pekan</td>
-                      <td colSpan={5} className="border border-slate-800 text-center">
-                        Total
-                      </td>
-                      <td className="border border-slate-800 text-center">{sem2Stats.totalJam} {activeCategory === 'reguler' ? 'TM' : 'Jam'}</td>
-                      <td className="border border-slate-800 text-center">{sem2Stats.totalJamWeeks} Pekan</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Annual Accumulation Summary Bar */}
-              <div className="bg-[#EBF3FB] border-2 border-slate-800 rounded p-2 text-xs font-bold text-slate-900 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
-                <span className="flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                  <span>Total Efektif Tahun Ajaran ({kaldik.academicYear}):</span>
-                </span>
-                <div className="flex flex-wrap items-center gap-3 text-slate-900">
-                  <span className="bg-white px-2 py-0.5 rounded border border-slate-300 font-extrabold">
-                    {yearlyStats.totalDays} Hari Efektif
-                  </span>
-                  <span>•</span>
-                  <span className="bg-white px-2 py-0.5 rounded border border-slate-300 font-extrabold">
-                    {yearlyStats.totalWeeks} Pekan Efektif
-                  </span>
-                  <span>•</span>
-                  <span className="bg-white px-2 py-0.5 rounded border border-slate-300 font-extrabold">
-                    {yearlyStats.totalJam} {activeCategory === 'reguler' ? 'Tatap Muka (TM)' : 'Jam Pelajaran'}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* SIGNATURE SECTION (Proporsional & Sejajar di Bawah Tabel Kaldik) */}
-          <div className="pt-4 border-t-2 border-slate-800 mt-3">
-            <div className="grid grid-cols-2 gap-8 text-xs text-slate-900">
-              {/* Left Signature: Kepala Sekolah */}
-              <div className="text-center space-y-1">
-                <div>Mengetahui,</div>
-                {isEditing ? (
-                  <div className="space-y-1 max-w-xs mx-auto">
-                    <input
-                      type="text"
-                      value={kaldik.signHeadmasterTitle || 'Kepala SMP Islam Al Azhar 21'}
-                      onChange={e => setKaldik({ ...kaldik, signHeadmasterTitle: e.target.value })}
-                      placeholder="Jabatan Kepala Sekolah"
-                      className="w-full text-center border border-amber-400 rounded px-1.5 py-0.5 text-xs font-bold bg-amber-50/40"
-                    />
-                    <div className="h-12" />
-                    <input
-                      type="text"
-                      value={kaldik.signHeadmasterName || 'Muh Saifuddin, S.Si.'}
-                      onChange={e => setKaldik({ ...kaldik, signHeadmasterName: e.target.value })}
-                      placeholder="Nama Kepala Sekolah"
-                      className="w-full text-center border border-amber-400 rounded px-1.5 py-0.5 text-xs font-bold bg-amber-50/40"
-                    />
+                {/* SEMESTER 2 */}
+                <div>
+                  <div className="text-[11px] font-extrabold text-slate-900 mb-1 uppercase">
+                    HARI EFEKTIF PEMBELAJARAN AL QUR&apos;AN SEMESTER 2
                   </div>
-                ) : (
-                  <>
-                    <div className="font-bold">{kaldik.signHeadmasterTitle || 'Kepala SMP Islam Al Azhar 21'}</div>
-                    <div className="h-14 sm:h-16" />
-                    <div className="font-bold underline text-sm tracking-wide">
-                      {kaldik.signHeadmasterName || 'Muh Saifuddin, S.Si.'}
+                  <table className="w-full border-collapse border-2 border-slate-800 text-[11px] text-slate-900">
+                    <thead>
+                      <tr className="bg-slate-200 font-bold">
+                        {kaldik.semester2Effective.map(m => (
+                          <th key={m.monthName} colSpan={5} className="border border-slate-800 py-0.5 text-center">
+                            {m.monthName}
+                          </th>
+                        ))}
+                        <th rowSpan={2} className="border border-slate-800 px-2 py-0.5 text-center w-12">
+                          JML
+                        </th>
+                      </tr>
+                      <tr className="bg-white font-semibold">
+                        {kaldik.semester2Effective.map(m =>
+                          [1, 2, 3, 4, 5].map(w => (
+                            <th key={`${m.monthName}-w2-${w}`} className="border border-slate-800 py-0.5 text-center w-6">
+                              {w}
+                            </th>
+                          ))
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr className="h-6">
+                        {kaldik.semester2Effective.map((m, mIdx) =>
+                          [0, 1, 2, 3, 4].map(wIdx => (
+                            <td key={`${m.monthName}-v2-${wIdx}`} className="border border-slate-800 text-center p-0 font-semibold">
+                              {isEditing ? (
+                                <input
+                                  type="text"
+                                  value={m.weeks[wIdx] ?? ''}
+                                  onChange={e => handleEffectiveWeekChange(2, mIdx, wIdx, e.target.value, false)}
+                                  className="w-full h-6 text-center bg-amber-50/50 text-[11px] focus:outline-none"
+                                />
+                              ) : (
+                                m.weeks[wIdx] ?? ''
+                              )}
+                            </td>
+                          ))
+                        )}
+                        <td rowSpan={2} className="border border-slate-800 text-center font-extrabold text-xs bg-white">
+                          {sem2Stats.totalDays}
+                        </td>
+                      </tr>
+                      <tr className="h-6 font-bold bg-white">
+                        {kaldik.semester2Effective.map(m => {
+                          const sum = m.weeks
+                            .filter((w): w is number => typeof w === 'number' && w > 0)
+                            .reduce((a, b) => a + b, 0);
+                          return (
+                            <td key={`${m.monthName}-sum2`} colSpan={5} className="border border-slate-800 text-center">
+                              {sum}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Headmaster & Annual Summary Footer */}
+                <div className="pt-2 flex items-center justify-between text-[11px] text-slate-700 border-t border-slate-200">
+                  <div>
+                    Mengetahui, <span className="font-bold text-slate-900">{kaldik.signHeadmasterTitle || 'Kepala SMP Islam Al Azhar 21'}</span>:{' '}
+                    {isEditing ? (
+                      <input
+                        type="text"
+                        value={kaldik.signHeadmasterName || 'Muh Saifuddin, S.Si.'}
+                        onChange={e => setKaldik({ ...kaldik, signHeadmasterName: e.target.value })}
+                        className="border border-amber-400 rounded px-1.5 py-0.5 text-xs font-bold bg-amber-50/40"
+                      />
+                    ) : (
+                      <span className="font-bold text-slate-900 underline">{kaldik.signHeadmasterName || 'Muh Saifuddin, S.Si.'}</span>
+                    )}
+                  </div>
+                  <div className="font-bold text-slate-900">
+                    Total Pertemuan Efektif ({kaldik.academicYear}): {yearlyStats.totalDays} Pertemuan
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Tahfizh Bottom Section: Keterangan (Left), Effective Weeks (Right) */}
+              <div className="grid grid-cols-12 gap-4 pt-1 items-start">
+                {/* Left: Keterangan Legend Table */}
+                <div className="col-span-5">
+                  <table className="w-full border-collapse border-2 border-slate-800 text-[11px]">
+                    <thead>
+                      <tr className="bg-[#BDD7EE]">
+                        <th colSpan={6} className="border border-slate-800 px-2 py-1 text-left font-bold text-slate-900">
+                          Keterangan :
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Array.from({ length: maxLegendRows }, (_, idx) => {
+                        const left = leftLegends[idx];
+                        const right = rightLegends[idx];
+                        return (
+                          <tr key={idx} className="h-5">
+                            <td className="border border-slate-800 px-1.5 font-bold text-slate-900 w-11">
+                              {left ? (
+                                isEditing ? (
+                                  <input
+                                    type="text"
+                                    value={left.code}
+                                    onChange={e => {
+                                      const v = e.target.value;
+                                      setKaldik(prev => ({
+                                        ...prev,
+                                        legends: prev.legends.map(l => (l.id === left.id ? { ...l, code: v } : l))
+                                      }));
+                                    }}
+                                    className="w-full font-bold bg-amber-50/40 text-[10px]"
+                                  />
+                                ) : (
+                                  left.code
+                                )
+                              ) : (
+                                ''
+                              )}
+                            </td>
+                            <td className="border border-slate-800 px-1 text-center w-4">{left ? ':' : ''}</td>
+                            <td className="border border-slate-800 px-1.5 text-slate-900">
+                              {left ? (
+                                isEditing ? (
+                                  <input
+                                    type="text"
+                                    value={left.description}
+                                    onChange={e => {
+                                      const v = e.target.value;
+                                      setKaldik(prev => ({
+                                        ...prev,
+                                        legends: prev.legends.map(l =>
+                                          l.id === left.id ? { ...l, description: v } : l
+                                        )
+                                      }));
+                                    }}
+                                    className="w-full bg-amber-50/40 text-[10px]"
+                                  />
+                                ) : (
+                                  left.description
+                                )
+                              ) : (
+                                ''
+                              )}
+                            </td>
+
+                            <td className="border border-slate-800 px-1.5 font-bold text-slate-900 w-12">
+                              {right ? (
+                                isEditing ? (
+                                  <input
+                                    type="text"
+                                    value={right.code}
+                                    onChange={e => {
+                                      const v = e.target.value;
+                                      setKaldik(prev => ({
+                                        ...prev,
+                                        legends: prev.legends.map(l => (l.id === right.id ? { ...l, code: v } : l))
+                                      }));
+                                    }}
+                                    className="w-full font-bold bg-amber-50/40 text-[10px]"
+                                  />
+                                ) : (
+                                  right.code
+                                )
+                              ) : (
+                                ''
+                              )}
+                            </td>
+                            <td className="border border-slate-800 px-1 text-center w-4">{right ? ':' : ''}</td>
+                            <td className="border border-slate-800 px-1.5 text-slate-900">
+                              {right ? (
+                                isEditing ? (
+                                  <input
+                                    type="text"
+                                    value={right.description}
+                                    onChange={e => {
+                                      const v = e.target.value;
+                                      setKaldik(prev => ({
+                                        ...prev,
+                                        legends: prev.legends.map(l =>
+                                          l.id === right.id ? { ...l, description: v } : l
+                                        )
+                                      }));
+                                    }}
+                                    className="w-full bg-amber-50/40 text-[10px]"
+                                  />
+                                ) : (
+                                  right.description
+                                )
+                              ) : (
+                                ''
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Right: Effective Days & Hours Calculation Tables (Semester 1 & Semester 2) */}
+                <div className="col-span-7 space-y-3">
+                  {/* Semester 1: Perhitungan Hari & Jam Efektif */}
+                  <div>
+                    <div className="text-[11px] font-bold text-slate-900 mb-1 flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-blue-600 inline-block" />
+                        <span>Perhitungan Hari &amp; Jam Efektif — Semester 1 (Gasal)</span>
+                      </span>
+                      <span className="text-[10px] text-slate-500 font-semibold">{kaldik.academicYear}</span>
                     </div>
-                    <div className="text-[10px] text-slate-600 font-medium">NIK. 01.0125</div>
-                  </>
-                )}
+                    <table className="w-full border-collapse border-2 border-slate-800 text-[10px]">
+                      <thead>
+                        <tr className="bg-[#BDD7EE] text-slate-900 font-bold">
+                          <th rowSpan={2} className="border border-slate-800 px-1.5 py-0.5 text-left">
+                            Semester 1
+                          </th>
+                          <th colSpan={5} className="border border-slate-800 px-1 py-0.5 text-center">
+                            Pekan ke- (Hari)
+                          </th>
+                          <th rowSpan={2} className="border border-slate-800 px-1 py-0.5 text-center leading-tight">
+                            Jml Hari
+                            <br />
+                            Efektif
+                          </th>
+                          <th rowSpan={2} className="border border-slate-800 px-1 py-0.5 text-center leading-tight">
+                            Jml Pekan
+                            <br />
+                            Efektif
+                          </th>
+                          <th colSpan={5} className="border border-slate-800 px-1 py-0.5 text-center">
+                            Pekan ke- (Jam)
+                          </th>
+                          <th rowSpan={2} className="border border-slate-800 px-1 py-0.5 text-center leading-tight">
+                            Jml Jam
+                            <br />
+                            Efektif
+                          </th>
+                          <th rowSpan={2} className="border border-slate-800 px-1 py-0.5 text-center leading-tight">
+                            Jml Pekan
+                            <br />
+                            Efektif
+                          </th>
+                        </tr>
+                        <tr className="bg-[#BDD7EE] text-slate-900 font-bold">
+                          {[1, 2, 3, 4, 5].map(w => (
+                            <th key={`d-${w}`} className="border border-slate-800 px-1 py-0.5 text-center w-5">
+                              {w}
+                            </th>
+                          ))}
+                          {[1, 2, 3, 4, 5].map(w => (
+                            <th key={`j-${w}`} className="border border-slate-800 px-1 py-0.5 text-center w-5">
+                              {w}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {kaldik.semester1Effective.map((row, rIdx) => {
+                          const validDays = row.weeks.filter((w): w is number => typeof w === 'number' && w > 0);
+                          const sumDays = validDays.reduce((a, b) => a + b, 0);
+                          const countWeeks = validDays.length;
+
+                          const jamList = row.jamWeeks || [null, null, null, null, null];
+                          const validJam = jamList.filter((w): w is number => typeof w === 'number' && w > 0);
+                          const sumJam = validJam.reduce((a, b) => a + b, 0);
+                          const countJamWeeks = validJam.length;
+
+                          return (
+                            <tr key={row.monthName} className="h-5">
+                              <td className="border border-slate-800 px-1.5 font-semibold text-slate-900">
+                                {row.monthName}
+                              </td>
+                              {[0, 1, 2, 3, 4].map(wIdx => (
+                                <td key={`sd-${wIdx}`} className="border border-slate-800 text-center p-0">
+                                  {isEditing ? (
+                                    <input
+                                      type="text"
+                                      value={row.weeks[wIdx] ?? ''}
+                                      onChange={e =>
+                                        handleEffectiveWeekChange(1, rIdx, wIdx, e.target.value, false)
+                                      }
+                                      className="w-full text-center bg-amber-50/40 text-[10px]"
+                                    />
+                                  ) : (
+                                    row.weeks[wIdx] ?? '-'
+                                  )}
+                                </td>
+                              ))}
+                              <td className="border border-slate-800 text-center font-bold bg-slate-50">
+                                {sumDays}
+                              </td>
+                              <td className="border border-slate-800 text-center font-bold bg-slate-50">
+                                {countWeeks}
+                              </td>
+
+                              {[0, 1, 2, 3, 4].map(wIdx => (
+                                <td key={`sj-${wIdx}`} className="border border-slate-800 text-center p-0">
+                                  {isEditing ? (
+                                    <input
+                                      type="text"
+                                      value={jamList[wIdx] ?? ''}
+                                      onChange={e =>
+                                        handleEffectiveWeekChange(1, rIdx, wIdx, e.target.value, true)
+                                      }
+                                      className="w-full text-center bg-amber-50/40 text-[10px]"
+                                    />
+                                  ) : (
+                                    jamList[wIdx] ?? '-'
+                                  )}
+                                </td>
+                              ))}
+                              <td className="border border-slate-800 text-center font-bold bg-slate-50">
+                                {sumJam}
+                              </td>
+                              <td className="border border-slate-800 text-center font-bold bg-slate-50">
+                                {countJamWeeks}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        <tr className="bg-[#BDD7EE] font-extrabold text-slate-900 h-5">
+                          <td colSpan={6} className="border border-slate-800 text-center">
+                            Total Semester 1
+                          </td>
+                          <td className="border border-slate-800 text-center">{sem1Stats.totalDays} Hari</td>
+                          <td className="border border-slate-800 text-center">{sem1Stats.totalWeeks} Pekan</td>
+                          <td colSpan={5} className="border border-slate-800 text-center">
+                            Total
+                          </td>
+                          <td className="border border-slate-800 text-center">{sem1Stats.totalJam} Jam</td>
+                          <td className="border border-slate-800 text-center">{sem1Stats.totalJamWeeks} Pekan</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Semester 2: Perhitungan Hari & Jam Efektif */}
+                  <div>
+                    <div className="text-[11px] font-bold text-slate-900 mb-1 flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-emerald-600 inline-block" />
+                        <span>Perhitungan Hari &amp; Jam Efektif — Semester 2 (Genap)</span>
+                      </span>
+                      <span className="text-[10px] text-slate-500 font-semibold">{kaldik.academicYear}</span>
+                    </div>
+                    <table className="w-full border-collapse border-2 border-slate-800 text-[10px]">
+                      <thead>
+                        <tr className="bg-[#BDD7EE] text-slate-900 font-bold">
+                          <th rowSpan={2} className="border border-slate-800 px-1.5 py-0.5 text-left">
+                            Semester 2
+                          </th>
+                          <th colSpan={5} className="border border-slate-800 px-1 py-0.5 text-center">
+                            Pekan ke- (Hari)
+                          </th>
+                          <th rowSpan={2} className="border border-slate-800 px-1 py-0.5 text-center leading-tight">
+                            Jml Hari
+                            <br />
+                            Efektif
+                          </th>
+                          <th rowSpan={2} className="border border-slate-800 px-1 py-0.5 text-center leading-tight">
+                            Jml Pekan
+                            <br />
+                            Efektif
+                          </th>
+                          <th colSpan={5} className="border border-slate-800 px-1 py-0.5 text-center">
+                            Pekan ke- (Jam)
+                          </th>
+                          <th rowSpan={2} className="border border-slate-800 px-1 py-0.5 text-center leading-tight">
+                            Jml Jam
+                            <br />
+                            Efektif
+                          </th>
+                          <th rowSpan={2} className="border border-slate-800 px-1 py-0.5 text-center leading-tight">
+                            Jml Pekan
+                            <br />
+                            Efektif
+                          </th>
+                        </tr>
+                        <tr className="bg-[#BDD7EE] text-slate-900 font-bold">
+                          {[1, 2, 3, 4, 5].map(w => (
+                            <th key={`d2-${w}`} className="border border-slate-800 px-1 py-0.5 text-center w-5">
+                              {w}
+                            </th>
+                          ))}
+                          {[1, 2, 3, 4, 5].map(w => (
+                            <th key={`j2-${w}`} className="border border-slate-800 px-1 py-0.5 text-center w-5">
+                              {w}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {kaldik.semester2Effective.map((row, rIdx) => {
+                          const validDays = row.weeks.filter((w): w is number => typeof w === 'number' && w > 0);
+                          const sumDays = validDays.reduce((a, b) => a + b, 0);
+                          const countWeeks = validDays.length;
+
+                          const jamList = row.jamWeeks || [null, null, null, null, null];
+                          const validJam = jamList.filter((w): w is number => typeof w === 'number' && w > 0);
+                          const sumJam = validJam.reduce((a, b) => a + b, 0);
+                          const countJamWeeks = validJam.length;
+
+                          return (
+                            <tr key={row.monthName} className="h-5">
+                              <td className="border border-slate-800 px-1.5 font-semibold text-slate-900">
+                                {row.monthName}
+                              </td>
+                              {[0, 1, 2, 3, 4].map(wIdx => (
+                                <td key={`sd2-${wIdx}`} className="border border-slate-800 text-center p-0">
+                                  {isEditing ? (
+                                    <input
+                                      type="text"
+                                      value={row.weeks[wIdx] ?? ''}
+                                      onChange={e =>
+                                        handleEffectiveWeekChange(2, rIdx, wIdx, e.target.value, false)
+                                      }
+                                      className="w-full text-center bg-amber-50/40 text-[10px]"
+                                    />
+                                  ) : (
+                                    row.weeks[wIdx] ?? '-'
+                                  )}
+                                </td>
+                              ))}
+                              <td className="border border-slate-800 text-center font-bold bg-slate-50">
+                                {sumDays}
+                              </td>
+                              <td className="border border-slate-800 text-center font-bold bg-slate-50">
+                                {countWeeks}
+                              </td>
+
+                              {[0, 1, 2, 3, 4].map(wIdx => (
+                                <td key={`sj2-${wIdx}`} className="border border-slate-800 text-center p-0">
+                                  {isEditing ? (
+                                    <input
+                                      type="text"
+                                      value={jamList[wIdx] ?? ''}
+                                      onChange={e =>
+                                        handleEffectiveWeekChange(2, rIdx, wIdx, e.target.value, true)
+                                      }
+                                      className="w-full text-center bg-amber-50/40 text-[10px]"
+                                    />
+                                  ) : (
+                                    jamList[wIdx] ?? '-'
+                                  )}
+                                </td>
+                              ))}
+                              <td className="border border-slate-800 text-center font-bold bg-slate-50">
+                                {sumJam}
+                              </td>
+                              <td className="border border-slate-800 text-center font-bold bg-slate-50">
+                                {countJamWeeks}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        <tr className="bg-[#BDD7EE] font-extrabold text-slate-900 h-5">
+                          <td colSpan={6} className="border border-slate-800 text-center">
+                            Total Semester 2
+                          </td>
+                          <td className="border border-slate-800 text-center">{sem2Stats.totalDays} Hari</td>
+                          <td className="border border-slate-800 text-center">{sem2Stats.totalWeeks} Pekan</td>
+                          <td colSpan={5} className="border border-slate-800 text-center">
+                            Total
+                          </td>
+                          <td className="border border-slate-800 text-center">{sem2Stats.totalJam} Jam</td>
+                          <td className="border border-slate-800 text-center">{sem2Stats.totalJamWeeks} Pekan</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Annual Accumulation Summary Bar */}
+                  <div className="bg-[#EBF3FB] border-2 border-slate-800 rounded p-2 text-xs font-bold text-slate-900 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+                    <span className="flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Total Efektif ({kaldik.academicYear}):</span>
+                    </span>
+                    <div className="flex flex-wrap items-center gap-3 text-slate-900">
+                      <span className="bg-white px-2 py-0.5 rounded border border-slate-300 font-extrabold">
+                        {yearlyStats.totalDays} Hari Efektif
+                      </span>
+                      <span>•</span>
+                      <span className="bg-white px-2 py-0.5 rounded border border-slate-300 font-extrabold">
+                        {yearlyStats.totalWeeks} Pekan Efektif
+                      </span>
+                      <span>•</span>
+                      <span className="bg-white px-2 py-0.5 rounded border border-slate-300 font-extrabold">
+                        {yearlyStats.totalJam} Jam Pelajaran
+                      </span>
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              {/* Right Signature: Koordinator / Waka Kurikulum */}
-              <div className="text-center space-y-1">
-                {isEditing ? (
-                  <div className="space-y-1 max-w-xs mx-auto">
-                    <input
-                      type="text"
-                      value={kaldik.signPlaceDate}
-                      onChange={e => setKaldik({ ...kaldik, signPlaceDate: e.target.value })}
-                      placeholder="Tempat, Tanggal Titimangsa"
-                      className="w-full text-center border border-amber-400 rounded px-1.5 py-0.5 text-xs bg-amber-50/40"
-                    />
-                    <input
-                      type="text"
-                      value={kaldik.signRoleTitle}
-                      onChange={e => setKaldik({ ...kaldik, signRoleTitle: e.target.value })}
-                      placeholder="Jabatan Penanggung Jawab"
-                      className="w-full text-center border border-amber-400 rounded px-1.5 py-0.5 text-xs font-bold bg-amber-50/40"
-                    />
-                    <div className="h-12" />
-                    <input
-                      type="text"
-                      value={kaldik.signCoordinatorName}
-                      onChange={e => setKaldik({ ...kaldik, signCoordinatorName: e.target.value })}
-                      placeholder="Nama Pejabat Penandatangan"
-                      className="w-full text-center border border-amber-400 rounded px-1.5 py-0.5 text-xs font-bold bg-amber-50/40"
-                    />
+              {/* SIGNATURE SECTION (Proporsional & Sejajar di Bawah Tabel Kaldik) */}
+              <div className="pt-4 border-t-2 border-slate-800 mt-3">
+                <div className="grid grid-cols-2 gap-8 text-xs text-slate-900">
+                  {/* Left Signature: Kepala Sekolah */}
+                  <div className="text-center space-y-1">
+                    <div>Mengetahui,</div>
+                    {isEditing ? (
+                      <div className="space-y-1 max-w-xs mx-auto">
+                        <input
+                          type="text"
+                          value={kaldik.signHeadmasterTitle || 'Kepala SMP Islam Al Azhar 21'}
+                          onChange={e => setKaldik({ ...kaldik, signHeadmasterTitle: e.target.value })}
+                          placeholder="Jabatan Kepala Sekolah"
+                          className="w-full text-center border border-amber-400 rounded px-1.5 py-0.5 text-xs font-bold bg-amber-50/40"
+                        />
+                        <div className="h-12" />
+                        <input
+                          type="text"
+                          value={kaldik.signHeadmasterName || 'Muh Saifuddin, S.Si.'}
+                          onChange={e => setKaldik({ ...kaldik, signHeadmasterName: e.target.value })}
+                          placeholder="Nama Kepala Sekolah"
+                          className="w-full text-center border border-amber-400 rounded px-1.5 py-0.5 text-xs font-bold bg-amber-50/40"
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        <div className="font-bold">{kaldik.signHeadmasterTitle || 'Kepala SMP Islam Al Azhar 21'}</div>
+                        <div className="h-14 sm:h-16" />
+                        <div className="font-bold underline text-sm tracking-wide">
+                          {kaldik.signHeadmasterName || 'Muh Saifuddin, S.Si.'}
+                        </div>
+                        <div className="text-[10px] text-slate-600 font-medium">NIK. 01.0125</div>
+                      </>
+                    )}
                   </div>
-                ) : (
-                  <>
-                    <div>{kaldik.signPlaceDate}</div>
-                    <div className="font-bold">{kaldik.signRoleTitle || 'Koordinator Tahfizh'}</div>
-                    <div className="h-14 sm:h-16" />
-                    <div className="font-bold underline text-sm tracking-wide">
-                      {kaldik.signCoordinatorName || 'Ustadz Muhammad Yusrie Alfian, S.Ag.'}
-                    </div>
-                    <div className="text-[10px] text-slate-600 font-medium">NIK. 04.0413</div>
-                  </>
-                )}
+
+                  {/* Right Signature: Koordinator */}
+                  <div className="text-center space-y-1">
+                    {isEditing ? (
+                      <div className="space-y-1 max-w-xs mx-auto">
+                        <input
+                          type="text"
+                          value={kaldik.signPlaceDate}
+                          onChange={e => setKaldik({ ...kaldik, signPlaceDate: e.target.value })}
+                          placeholder="Tempat, Tanggal Titimangsa"
+                          className="w-full text-center border border-amber-400 rounded px-1.5 py-0.5 text-xs bg-amber-50/40"
+                        />
+                        <input
+                          type="text"
+                          value={kaldik.signRoleTitle}
+                          onChange={e => setKaldik({ ...kaldik, signRoleTitle: e.target.value })}
+                          placeholder="Jabatan Penanggung Jawab"
+                          className="w-full text-center border border-amber-400 rounded px-1.5 py-0.5 text-xs font-bold bg-amber-50/40"
+                        />
+                        <div className="h-12" />
+                        <input
+                          type="text"
+                          value={kaldik.signCoordinatorName}
+                          onChange={e => setKaldik({ ...kaldik, signCoordinatorName: e.target.value })}
+                          placeholder="Nama Pejabat Penandatangan"
+                          className="w-full text-center border border-amber-400 rounded px-1.5 py-0.5 text-xs font-bold bg-amber-50/40"
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        <div>{kaldik.signPlaceDate}</div>
+                        <div className="font-bold">{kaldik.signRoleTitle || 'Koordinator Tahfizh'}</div>
+                        <div className="h-14 sm:h-16" />
+                        <div className="font-bold underline text-sm tracking-wide">
+                          {kaldik.signCoordinatorName || 'Ustadz Muhammad Yusrie Alfian, S.Ag.'}
+                        </div>
+                        <div className="text-[10px] text-slate-600 font-medium">NIK. 04.0413</div>
+                      </>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
+            </>
+          )}
         </div>
       </div>
     </div>

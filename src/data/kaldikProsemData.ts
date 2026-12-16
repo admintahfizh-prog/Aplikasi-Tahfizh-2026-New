@@ -28,6 +28,7 @@ export interface KaldikEffectiveMonth {
 
 export interface KaldikData {
   category?: KaldikCategory;
+  schemaVersion?: number;
   title: string;
   schoolName: string;
   academicYear: string;
@@ -42,6 +43,35 @@ export interface KaldikData {
   semester1Effective: KaldikEffectiveMonth[];
   semester2Effective: KaldikEffectiveMonth[];
   updatedAt?: string;
+}
+
+export const DEFAULT_KALDIK_ACADEMIC_YEARS = [
+  '2025/2026',
+  '2026/2027',
+  '2027/2028',
+  '2028/2029'
+];
+
+export function normalizeAcademicYear(raw?: string): string {
+  if (!raw) return '2026/2027';
+  const match = raw.match(/(\d{4})\s*[/\-]\s*(\d{4})/);
+  if (match) {
+    return `${match[1]}/${match[2]}`;
+  }
+  const singleYear = raw.match(/(\d{4})/);
+  if (singleYear) {
+    const y = parseInt(singleYear[1], 10);
+    return `${y}/${y + 1}`;
+  }
+  return '2026/2027';
+}
+
+export function formatAcademicYearLabel(raw?: string): string {
+  return `Tahun Ajaran ${normalizeAcademicYear(raw)}`;
+}
+
+export function academicYearToStorageSuffix(raw?: string): string {
+  return normalizeAcademicYear(raw).replace('/', '_');
 }
 
 export interface ProsemRow {
@@ -351,13 +381,14 @@ export const INITIAL_KALDIK_DATA: KaldikData = {
 
 export const INITIAL_KALDIK_REGULER_DATA: KaldikData = {
   category: 'reguler',
-  title: 'KALENDER PENDIDIKAN REGULER (KELAS NON-TAHFIZH)',
+  schemaVersion: 2,
+  title: "KALENDER PENDIDIKAN AL QUR'AN METODE UMMI",
   schoolName: 'SMP ISLAM AL AZHAR 21 SOLO BARU',
   academicYear: 'Tahun Ajaran 2026/2027',
   semesterLabel: 'Semester: 1 & 2',
   signPlaceDate: 'Sukoharjo, 14 Juni 2026',
-  signRoleTitle: 'Koordinator Tahfizh',
-  signCoordinatorName: 'Ustadz Muhammad Yusrie Alfian, S.Ag.',
+  signRoleTitle: "Koordinator Al Qur'an",
+  signCoordinatorName: 'Muh. Yusrie Alfian, S.Ag',
   signHeadmasterTitle: 'Kepala SMP Islam Al Azhar 21',
   signHeadmasterName: 'Muh Saifuddin, S.Si.',
   months: [
@@ -369,8 +400,8 @@ export const INITIAL_KALDIK_REGULER_DATA: KaldikData = {
           1: 'LS', 2: 'LS', 3: 'LS', 6: 'LS',
           7: 'MOM', 8: 'MOM', 9: 'MOM',
           13: 'MPLS', 14: 'MPLS', 15: 'MPLS', 16: 'MPLS', 17: 'MPLS',
-          20: '1', 21: '2', 22: '3', 23: '4', 24: '5',
-          27: '6', 28: '7', 29: '8', 30: '9', 31: '10'
+          20: '1', 22: '2',
+          27: '3', 29: '4'
         },
         [5, 12, 19, 26]
       )
@@ -380,11 +411,10 @@ export const INITIAL_KALDIK_REGULER_DATA: KaldikData = {
       monthName: 'Agustus',
       days: createMonthDays(
         {
-          3: '11', 4: '12', 5: '13', 6: '14', 7: '15',
-          10: '16', 11: '17', 12: '18', 13: '19', 14: '20',
-          17: 'LU', 18: '21', 19: '22', 20: '23', 21: '24',
-          24: '25', 25: 'LU', 26: '26', 27: '27', 28: '28',
-          31: '29'
+          3: '5', 5: '6',
+          10: '7', 12: '8',
+          17: 'LU', 18: '9', 20: '10',
+          24: '11', 25: 'LU', 26: '12'
         },
         [2, 9, 16, 23, 30],
         [],
@@ -396,9 +426,9 @@ export const INITIAL_KALDIK_REGULER_DATA: KaldikData = {
       monthName: 'September',
       days: createMonthDays(
         {
-          1: '30', 2: '31', 3: '32', 4: '33',
-          7: '34', 8: '35', 9: '36', 10: '37', 11: '38',
-          14: '39', 15: '40', 16: '41', 17: '42', 18: '43',
+          1: '13', 3: '14',
+          7: '15', 9: '16',
+          14: '17', 16: '18',
           21: 'ASTS', 22: 'ASTS', 23: 'ASTS', 24: 'ASTS', 25: 'ASTS',
           28: 'ASTS', 29: 'ASTS', 30: 'ASTS'
         },
@@ -411,11 +441,10 @@ export const INITIAL_KALDIK_REGULER_DATA: KaldikData = {
       monthName: 'Oktober',
       days: createMonthDays(
         {
-          1: '44', 2: '45',
-          5: '46', 6: '47', 7: '48', 8: '49', 9: 'LHB',
-          12: '50', 13: '51', 14: '52', 15: '53', 16: '54',
-          19: '55', 20: '56', 21: '57', 22: '58', 23: '59',
-          26: '60', 27: '61', 28: 'HSP', 29: '62', 30: '63'
+          5: '19', 7: '20', 9: 'BLP',
+          12: '21', 14: '22',
+          19: '23', 21: '24',
+          26: '25', 28: '26'
         },
         [4, 11, 18, 25]
       )
@@ -425,10 +454,10 @@ export const INITIAL_KALDIK_REGULER_DATA: KaldikData = {
       monthName: 'November',
       days: createMonthDays(
         {
-          2: '64', 3: '65', 4: '66', 5: '67', 6: '68',
-          9: '69', 10: '70', 11: '71', 12: '72', 13: '73',
-          16: '74', 17: '75', 18: '76', 19: '77', 20: '78',
-          23: '79', 24: '80', 25: 'HGN', 26: '81', 27: '82',
+          2: '27', 4: '28',
+          9: '29', 11: '30',
+          16: '31', 18: '32',
+          23: '33', 25: '34',
           30: 'ASAS'
         },
         [1, 8, 15, 22, 29],
@@ -441,10 +470,10 @@ export const INITIAL_KALDIK_REGULER_DATA: KaldikData = {
       days: createMonthDays(
         {
           1: 'ASAS', 2: 'ASAS', 3: 'ASAS', 4: 'ASAS',
-          7: 'ASAS', 8: 'ASAS', 9: 'CM', 10: 'CM', 11: 'CM',
-          14: 'PUS', 15: 'PUS', 16: 'PUS', 17: 'PUS', 18: 'LHB',
-          21: 'LS1', 22: 'LS1', 23: 'LS1', 24: 'LS1', 25: 'LU',
-          28: 'LS1', 29: 'LS1', 30: 'LS1', 31: 'LS1'
+          7: 'ASAS', 8: 'ASAS', 9: 'PUS', 10: 'PUS', 11: 'PUS',
+          14: 'PUS', 15: 'PUS', 16: 'PUS', 17: 'PUS', 18: 'BLP',
+          21: 'LS', 22: 'LS', 23: 'LS', 24: 'LS', 25: 'LS',
+          28: 'LS', 29: 'LS', 30: 'LS', 31: 'LS'
         },
         [6, 13, 20, 27],
         [],
@@ -456,14 +485,14 @@ export const INITIAL_KALDIK_REGULER_DATA: KaldikData = {
       monthName: 'Januari',
       days: createMonthDays(
         {
-          1: 'LU', 4: 'HP', 5: '1', 6: '2', 7: '3', 8: '4',
-          11: '5', 12: '6', 13: '7', 14: '8', 15: '9',
-          18: 'LU', 19: '10', 20: '11', 21: '12', 22: '13',
-          25: '14', 26: '15', 27: '16', 28: '17', 29: '18'
+          1: 'LS', 4: 'EF', 5: 'LU', 6: '1',
+          11: '2', 13: '3',
+          18: '4', 20: '5',
+          25: '6', 27: '7'
         },
         [3, 10, 17, 24, 31],
         [],
-        [1, 18]
+        [1, 5]
       )
     },
     {
@@ -471,26 +500,25 @@ export const INITIAL_KALDIK_REGULER_DATA: KaldikData = {
       monthName: 'Februari',
       days: createMonthDays(
         {
-          1: '19', 2: '20', 3: '21', 4: '22', 5: '23',
-          8: 'LPP', 9: 'LPP', 10: 'LPP', 11: 'LU', 12: 'EF',
-          15: '24', 16: '25', 17: '26', 18: '27', 19: '28',
-          22: '29', 23: '30', 24: 'EF', 25: 'EF', 26: 'EF'
+          1: '8', 3: '9',
+          8: 'LPP', 9: 'LPP', 10: 'LPP', 11: 'EF', 12: 'EF',
+          15: '10', 17: '11',
+          22: '12', 24: 'EF', 25: 'EF', 26: 'LR'
         },
         [7, 14, 21, 28],
         [29, 30, 31],
-        [8, 9, 10, 11]
+        [8, 9, 10]
       )
     },
     {
       id: 'reg-m-maret',
-      monthName: 'Maret',
+      monthName: 'Maret 2027',
       days: createMonthDays(
         {
-          1: 'LHR', 2: 'LHR', 3: 'LHR', 4: 'LHR', 5: 'LHR',
-          8: 'LHR', 9: 'LHR', 10: 'LHR', 11: 'LHR', 12: 'LHR',
-          15: 'LHR', 16: 'LHR', 17: 'HP', 18: 'ASTS', 19: 'ASTS',
-          22: 'ASTS', 23: 'ASTS', 24: 'ASTS', 25: 'ASTS', 26: 'EF',
-          29: '31', 30: '32', 31: '33'
+          1: 'LR', 2: 'LR', 3: 'LR', 4: 'LR', 5: 'LR',
+          8: 'LR', 9: 'LR', 10: 'LR', 11: 'LR', 12: 'LR',
+          15: 'LR', 16: 'LR', 17: 'EF', 18: 'ASTS', 19: 'ASTS',
+          22: 'ASTS', 23: 'ASTS', 24: 'ASTS', 25: 'ASTS', 26: 'EF'
         },
         [7, 14, 21, 28],
         [],
@@ -499,28 +527,27 @@ export const INITIAL_KALDIK_REGULER_DATA: KaldikData = {
     },
     {
       id: 'reg-m-april',
-      monthName: 'April',
+      monthName: 'April 2027',
       days: createMonthDays(
         {
-          1: 'PUS', 2: 'LHB',
-          5: '34', 6: '35', 7: '36', 8: '37', 9: '38',
-          12: '39', 13: '40', 14: '41', 15: '42', 16: '43',
-          19: '44', 20: '45', 21: '46', 22: '47', 23: '48',
-          26: '49', 27: '50', 28: '51', 29: '52', 30: '53'
+          1: 'PUS', 2: 'BLP',
+          5: '13', 7: '14',
+          12: '15', 14: '16',
+          19: '17', 21: '18',
+          26: '19', 28: '20'
         },
         [4, 11, 18, 25]
       )
     },
     {
       id: 'reg-m-mei',
-      monthName: 'Mei',
+      monthName: 'Mei 2027',
       days: createMonthDays(
         {
           3: 'ASAJ', 4: 'ASAJ', 5: 'ASAJ', 6: 'LU', 7: 'ASAJ',
-          10: 'ASAJ', 11: 'ASAJ', 12: 'ASAJ', 13: '54', 14: '55',
-          17: '56', 18: '57', 19: '58', 20: 'LU', 21: '59',
-          24: '60', 25: '61', 26: '62', 27: '63', 28: '64',
-          31: '65'
+          10: 'ASAJ', 11: 'ASAJ', 12: 'ASAJ',
+          17: '21', 19: '22', 20: 'LU',
+          24: '23', 26: '24'
         },
         [2, 9, 16, 23, 30],
         [],
@@ -529,57 +556,319 @@ export const INITIAL_KALDIK_REGULER_DATA: KaldikData = {
     },
     {
       id: 'reg-m-juni',
-      monthName: 'Juni',
+      monthName: 'Juni 2027',
       days: createMonthDays(
         {
-          1: 'LU', 2: 'ASAT', 3: 'ASAT', 4: 'ASAT',
-          7: 'ASAT', 8: 'ASAT', 9: 'ASAT', 10: 'ASAT', 11: 'CM',
-          14: 'CM', 15: 'PUS', 16: 'PUS', 17: 'PUS', 18: 'LHB',
-          21: 'LS2', 22: 'LS2', 23: 'LS2', 24: 'LS2', 25: 'LS2',
-          28: 'LS2', 29: 'LS2', 30: 'LS2'
+          1: 'LU', 2: 'ASAS', 3: 'ASAS', 4: 'ASAS',
+          6: 'LU', 7: 'ASAS', 8: 'ASAS', 9: 'ASAS', 10: 'ASAS', 11: 'PUS',
+          14: 'PUS', 15: 'PUS', 16: 'PUS', 17: 'PUS', 18: 'BLP',
+          21: 'LS', 22: 'LS', 23: 'LS', 24: 'LS', 25: 'LS',
+          28: 'LS', 29: 'LS', 30: 'LS', 31: 'LS'
         },
         [6, 13, 20, 27],
-        [31],
-        [1, 21, 22, 23, 24, 25, 28, 29, 30]
+        [],
+        [1, 21, 22, 23, 24, 25, 28, 29, 30, 31]
       )
     }
   ],
   legends: [
-    { id: 'reg-leg-1', code: 'LU', description: 'Libur umum / nasional', column: 'left' },
-    { id: 'reg-leg-2', code: 'HP', description: 'Hari pertama masuk sekolah', column: 'left' },
-    { id: 'reg-leg-3', code: 'MPLS', description: 'Masa Pengenalan Lingkungan Sekolah', column: 'left' },
-    { id: 'reg-leg-4', code: 'LPP', description: 'Libur permulaan puasa Ramadan', column: 'left' },
-    { id: 'reg-leg-5', code: 'LHR', description: 'Libur Hari Raya Idul Fitri', column: 'left' },
-    { id: 'reg-leg-6', code: 'LS1', description: 'Libur akhir semester gasal', column: 'left' },
-    { id: 'reg-leg-7', code: 'LS2', description: 'Libur akhir tahun ajaran (genap)', column: 'left' },
-    { id: 'reg-leg-8', code: 'EF', description: 'Efektif Fakultatif / Pondok Ramadan', column: 'left' },
-    { id: 'reg-leg-9', code: 'P5', description: 'Projek Penguatan Profil Pelajar Pancasila', column: 'left' },
-    { id: 'reg-leg-10', code: 'ASTS', description: 'Asesmen Sumatif Tengah Semester', column: 'right' },
-    { id: 'reg-leg-11', code: 'ASAS', description: 'Asesmen Sumatif Akhir Semester Gasal', column: 'right' },
-    { id: 'reg-leg-12', code: 'ASAT', description: 'Asesmen Sumatif Akhir Tahun Genap', column: 'right' },
-    { id: 'reg-leg-13', code: 'ASAJ', description: 'Asesmen Sumatif Akhir Jenjang (Kelas 9)', column: 'right' },
-    { id: 'reg-leg-14', code: 'ANBK', description: 'Asesmen Nasional Berbasis Komputer', column: 'right' },
-    { id: 'reg-leg-15', code: 'CM', description: 'Class Meeting / Pekan Kreativitas Siswa', column: 'right' },
-    { id: 'reg-leg-16', code: 'PUS', description: 'Pengolahan nilai & pasca ujian', column: 'right' },
-    { id: 'reg-leg-17', code: 'LHB', description: 'Penyerahan Laporan Hasil Belajar (Rapor)', column: 'right' }
+    { id: 'reg-leg-1', code: 'LU', description: 'Libur umum', column: 'left' },
+    { id: 'reg-leg-2', code: 'HP', description: 'Hari permulaan sekolah', column: 'left' },
+    { id: 'reg-leg-3', code: 'OQ', description: "Orientasi Al-Qur'an", column: 'left' },
+    { id: 'reg-leg-4', code: 'LHB', description: 'Libur hari besar', column: 'left' },
+    { id: 'reg-leg-5', code: 'LPP', description: 'Libur permulaan puasa', column: 'left' },
+    { id: 'reg-leg-6', code: 'LHR', description: 'Libur hari raya', column: 'left' },
+    { id: 'reg-leg-7', code: 'LS', description: 'Libur semester', column: 'left' },
+    { id: 'reg-leg-8', code: 'EF', description: 'Efektif Fakultatif', column: 'left' },
+    { id: 'reg-leg-9', code: 'UNJ', description: 'Ujian Kenaikan Jilid', column: 'left' },
+    { id: 'reg-leg-10', code: 'UAS', description: 'Ujian akhir semester', column: 'right' },
+    { id: 'reg-leg-11', code: 'UTSQ', description: "Ujian tengah semester Al-Qur'an", column: 'right' },
+    { id: 'reg-leg-12', code: 'UASQ', description: "Ujian akhir semester Al-Qur'an", column: 'right' },
+    { id: 'reg-leg-13', code: 'PUS', description: 'Pasca ujian semester', column: 'right' },
+    { id: 'reg-leg-14', code: 'PR', description: 'Penerimaan raport', column: 'right' },
+    { id: 'reg-leg-15', code: 'PM', description: 'Pra Munaqosyah', column: 'right' },
+    { id: 'reg-leg-16', code: 'MQ', description: 'Munaqosyah', column: 'right' },
+    { id: 'reg-leg-17', code: 'HI', description: "Khotmil Qur'an & Imtihan", column: 'right' }
   ],
   semester1Effective: [
-    { monthName: 'JULI', weeks: [null, null, null, 5, 5], jamWeeks: [null, null, null, 2, 2] },
-    { monthName: 'Agustus', weeks: [5, 5, 4, 4, 1], jamWeeks: [2, 2, 2, 2, null] },
-    { monthName: 'September', weeks: [4, 5, 5, null, null], jamWeeks: [2, 2, 2, null, null] },
-    { monthName: 'Oktober', weeks: [2, 4, 5, 5, 5], jamWeeks: [null, 2, 2, 2, 2] },
-    { monthName: 'Nopember', weeks: [5, 5, 5, 4, null], jamWeeks: [2, 2, 2, 2, null] },
+    { monthName: 'JULI', weeks: [null, null, 2, 2, null], jamWeeks: [null, null, 2, 2, null] },
+    { monthName: 'Agustus', weeks: [2, 2, 2, 2, null], jamWeeks: [2, 2, 2, 2, null] },
+    { monthName: 'September', weeks: [2, 2, 2, null, null], jamWeeks: [2, 2, 2, null, null] },
+    { monthName: 'Oktober', weeks: [2, 2, 2, 2, null], jamWeeks: [2, 2, 2, 2, null] },
+    { monthName: 'Nopember', weeks: [2, 2, 2, 2, null], jamWeeks: [2, 2, 2, 2, null] },
     { monthName: 'Desember', weeks: [null, null, null, null, null], jamWeeks: [null, null, null, null, null] }
   ],
   semester2Effective: [
-    { monthName: 'Januari', weeks: [null, 3, 5, 5, 5], jamWeeks: [null, 2, 2, 2, 2] },
-    { monthName: 'Februari', weeks: [5, 4, 2, null, null], jamWeeks: [2, 2, 1, null, null] },
-    { monthName: 'Maret', weeks: [null, null, null, 3, null], jamWeeks: [null, null, null, 2, null] },
-    { monthName: 'April', weeks: [5, 5, 5, 5, null], jamWeeks: [2, 2, 2, 2, null] },
-    { monthName: 'Mei', weeks: [null, 2, 4, 5, null], jamWeeks: [null, 1, 2, 2, null] },
+    { monthName: 'Januari', weeks: [null, 1, 2, 2, 2], jamWeeks: [null, 1, 2, 2, 2] },
+    { monthName: 'Februari', weeks: [2, null, 2, 1, null], jamWeeks: [2, null, 2, 1, null] },
+    { monthName: 'Maret', weeks: [null, null, null, null, null], jamWeeks: [null, null, null, null, null] },
+    { monthName: 'April', weeks: [null, 2, 2, 2, 2], jamWeeks: [null, 2, 2, 2, 2] },
+    { monthName: 'Mei', weeks: [null, null, 2, 2, null], jamWeeks: [null, null, 2, 2, null] },
     { monthName: 'Juni', weeks: [null, null, null, null, null], jamWeeks: [null, null, null, null, null] }
   ]
 };
+
+/**
+ * Generates an accurate Kaldik template tailored to a specific academic year (e.g. '2025/2026', '2026/2027', '2027/2028')
+ * and category ('tahfizh' | 'reguler') using actual calendar days (Sundays, month lengths, and leap years).
+ */
+export function buildKaldikForAcademicYear(
+  category: KaldikCategory,
+  academicYearInput?: string
+): KaldikData {
+  const normYear = normalizeAcademicYear(academicYearInput);
+  if (normYear === '2026/2027') {
+    const base = category === 'reguler' ? INITIAL_KALDIK_REGULER_DATA : INITIAL_KALDIK_DATA;
+    return {
+      ...JSON.parse(JSON.stringify(base)),
+      schemaVersion: 2,
+      category,
+      academicYear: `Tahun Ajaran ${normYear}`
+    };
+  }
+
+  const [startYearStr, endYearStr] = normYear.split('/');
+  const startYear = parseInt(startYearStr, 10) || 2026;
+  const endYear = parseInt(endYearStr, 10) || startYear + 1;
+  const template = category === 'reguler' ? INITIAL_KALDIK_REGULER_DATA : INITIAL_KALDIK_DATA;
+
+  const monthSpecs: Array<{
+    id: string;
+    label: string;
+    effLabel: string;
+    year: number;
+    jsMonth: number;
+    sem: 1 | 2;
+  }> = [
+    { id: 'juli', label: 'Juli', effLabel: 'JULI', year: startYear, jsMonth: 6, sem: 1 },
+    { id: 'agustus', label: 'Agustus', effLabel: 'Agustus', year: startYear, jsMonth: 7, sem: 1 },
+    { id: 'september', label: 'September', effLabel: 'September', year: startYear, jsMonth: 8, sem: 1 },
+    { id: 'oktober', label: 'Oktober', effLabel: 'Oktober', year: startYear, jsMonth: 9, sem: 1 },
+    { id: 'november', label: 'November', effLabel: 'Nopember', year: startYear, jsMonth: 10, sem: 1 },
+    { id: 'desember', label: 'Desember', effLabel: 'Desember', year: startYear, jsMonth: 11, sem: 1 },
+    { id: 'januari', label: 'Januari', effLabel: 'Januari', year: endYear, jsMonth: 0, sem: 2 },
+    { id: 'februari', label: 'Februari', effLabel: 'Februari', year: endYear, jsMonth: 1, sem: 2 },
+    {
+      id: 'maret',
+      label: category === 'reguler' ? `Maret ${endYear}` : 'Maret',
+      effLabel: 'Maret',
+      year: endYear,
+      jsMonth: 2,
+      sem: 2
+    },
+    {
+      id: 'april',
+      label: category === 'reguler' ? `April ${endYear}` : 'April',
+      effLabel: 'April',
+      year: endYear,
+      jsMonth: 3,
+      sem: 2
+    },
+    {
+      id: 'mei',
+      label: category === 'reguler' ? `Mei ${endYear}` : 'Mei',
+      effLabel: 'Mei',
+      year: endYear,
+      jsMonth: 4,
+      sem: 2
+    },
+    {
+      id: 'juni',
+      label: category === 'reguler' ? `Juni ${endYear}` : 'Juni',
+      effLabel: 'Juni',
+      year: endYear,
+      jsMonth: 5,
+      sem: 2
+    }
+  ];
+
+  let sem1Counter = 1;
+  let sem2Counter = 1;
+  const semester1Effective: KaldikEffectiveMonth[] = [];
+  const semester2Effective: KaldikEffectiveMonth[] = [];
+
+  const months: KaldikMonthRow[] = monthSpecs.map(spec => {
+    const daysInMonth = new Date(spec.year, spec.jsMonth + 1, 0).getDate();
+    const firstDow = new Date(spec.year, spec.jsMonth, 1).getDay(); // 0=Sun..6=Sat
+    const weekCounts: [number, number, number, number, number] = [0, 0, 0, 0, 0];
+    const days: Record<number, KaldikCell> = {};
+
+    for (let d = 1; d <= 31; d++) {
+      if (d > daysInMonth) {
+        days[d] = { text: '', style: 'invalid_black' };
+        continue;
+      }
+      const dow = new Date(spec.year, spec.jsMonth, d).getDay();
+      if (dow === 0) {
+        days[d] = { text: '', style: 'sunday_red' };
+        continue;
+      }
+      if (dow === 6) {
+        days[d] = { text: '', style: 'normal' };
+        continue;
+      }
+
+      // Weekdays (Mon..Fri)
+      let cellText = '';
+      let cellStyle: KaldikCellStyle = 'normal';
+      let isEffectiveDay = false;
+
+      if (spec.id === 'juli') {
+        if (d <= 5) {
+          cellText = 'LS';
+        } else if (d <= 9) {
+          cellText = 'MOM';
+        } else if (d <= 16) {
+          cellText = 'MPLS';
+        } else {
+          isEffectiveDay = true;
+        }
+      } else if (spec.id === 'agustus') {
+        if (d === 17) {
+          cellText = 'LU';
+          cellStyle = 'holiday_text_red';
+        } else {
+          isEffectiveDay = true;
+        }
+      } else if (spec.id === 'september') {
+        if (d >= 21) {
+          cellText = 'ASTS';
+        } else {
+          isEffectiveDay = true;
+        }
+      } else if (spec.id === 'oktober') {
+        isEffectiveDay = true;
+      } else if (spec.id === 'november') {
+        if (d >= 30) {
+          cellText = 'ASAS';
+        } else {
+          isEffectiveDay = true;
+        }
+      } else if (spec.id === 'desember') {
+        if (d <= 8) {
+          cellText = 'ASAS';
+        } else if (d <= 17) {
+          cellText = 'PUS';
+        } else if (d === 18) {
+          cellText = 'BLP';
+        } else {
+          cellText = 'LS';
+          cellStyle = 'holiday_text_red';
+        }
+      } else if (spec.id === 'januari') {
+        if (d === 1) {
+          cellText = 'LU';
+          cellStyle = 'holiday_text_red';
+        } else if (d <= 4) {
+          cellText = 'EF';
+        } else {
+          isEffectiveDay = true;
+        }
+      } else if (spec.id === 'februari') {
+        isEffectiveDay = true;
+      } else if (spec.id === 'maret') {
+        if (d >= 16 && d <= 24) {
+          cellText = 'ASTS';
+        } else {
+          isEffectiveDay = true;
+        }
+      } else if (spec.id === 'april') {
+        isEffectiveDay = true;
+      } else if (spec.id === 'mei') {
+        if (d === 1) {
+          cellText = 'LU';
+          cellStyle = 'holiday_text_red';
+        } else if (d >= 4 && d <= 12) {
+          cellText = 'ASAJ';
+        } else {
+          isEffectiveDay = true;
+        }
+      } else if (spec.id === 'juni') {
+        if (d === 1) {
+          cellText = 'LU';
+          cellStyle = 'holiday_text_red';
+        } else if (d <= 10) {
+          cellText = 'ASAS';
+        } else if (d <= 18) {
+          cellText = 'PUS';
+        } else {
+          cellText = 'LS';
+          cellStyle = 'holiday_text_red';
+        }
+      }
+
+      if (isEffectiveDay) {
+        // Reguler: 2x per week (Mon & Wed), Tahfizh: Mon–Fri
+        const matchesFrequency = category === 'reguler' ? dow === 1 || dow === 3 : true;
+        if (matchesFrequency) {
+          if (spec.sem === 1) {
+            cellText = String(sem1Counter++);
+          } else {
+            cellText = String(sem2Counter++);
+          }
+          const weekIdx = Math.min(4, Math.floor((d + firstDow - 1) / 7));
+          weekCounts[weekIdx] += 1;
+        }
+      }
+
+      days[d] = { text: cellText, style: cellStyle };
+    }
+
+    const weeksArr: [number | null, number | null, number | null, number | null, number | null] = [
+      weekCounts[0] > 0 ? weekCounts[0] : null,
+      weekCounts[1] > 0 ? weekCounts[1] : null,
+      weekCounts[2] > 0 ? weekCounts[2] : null,
+      weekCounts[3] > 0 ? weekCounts[3] : null,
+      weekCounts[4] > 0 ? weekCounts[4] : null
+    ];
+
+    const jamWeeksArr: [number | null, number | null, number | null, number | null, number | null] =
+      category === 'reguler'
+        ? [...weeksArr]
+        : [
+            weeksArr[0] ? Math.min(8, Math.round(weeksArr[0] * 1.6)) : null,
+            weeksArr[1] ? Math.min(8, Math.round(weeksArr[1] * 1.6)) : null,
+            weeksArr[2] ? Math.min(8, Math.round(weeksArr[2] * 1.6)) : null,
+            weeksArr[3] ? Math.min(8, Math.round(weeksArr[3] * 1.6)) : null,
+            weeksArr[4] ? Math.min(8, Math.round(weeksArr[4] * 1.6)) : null
+          ];
+
+    const effEntry: KaldikEffectiveMonth = {
+      monthName: spec.effLabel,
+      weeks: weeksArr,
+      jamWeeks: jamWeeksArr
+    };
+    if (spec.sem === 1) {
+      semester1Effective.push(effEntry);
+    } else {
+      semester2Effective.push(effEntry);
+    }
+
+    return {
+      id: `${category === 'reguler' ? 'reg-' : ''}m-${spec.id}`,
+      monthName: spec.label,
+      days
+    };
+  });
+
+  return {
+    category,
+    schemaVersion: 2,
+    title: template.title,
+    schoolName: template.schoolName,
+    academicYear: `Tahun Ajaran ${normYear}`,
+    semesterLabel: template.semesterLabel,
+    months,
+    legends: JSON.parse(JSON.stringify(template.legends)),
+    signPlaceDate: `Sukoharjo, 14 Juni ${startYear}`,
+    signRoleTitle: template.signRoleTitle,
+    signCoordinatorName: template.signCoordinatorName,
+    signHeadmasterTitle: template.signHeadmasterTitle,
+    signHeadmasterName: template.signHeadmasterName,
+    semester1Effective,
+    semester2Effective
+  };
+}
 
 export const INITIAL_PROSEM_SHEETS: ProsemSheet[] = [
   {
