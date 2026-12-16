@@ -22,7 +22,8 @@ import {
   Award,
   ChevronDown,
   ChevronRight,
-  Menu
+  Menu,
+  PlayCircle
 } from 'lucide-react';
 import { Role, User, Teacher } from '../types';
 import { AvatarBadge } from './AvatarBadge';
@@ -133,6 +134,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
     const items: NavItemConfig[] = [
       { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      { id: 'learning-session', label: 'Mulai Pembelajaran', icon: PlayCircle },
       { id: 'students', label: 'Data Siswa', icon: GraduationCap },
       { id: 'teachers', label: 'Guru & Kelas', icon: Users },
       { id: 'hafalan', label: 'Hafalan Al-Qur\'an', icon: BookOpen },

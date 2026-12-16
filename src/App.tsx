@@ -16,6 +16,7 @@ import { ViolationsView } from './components/ViolationsView';
 import { MatrikulasiView } from './components/MatrikulasiView';
 import { ExamManagementView } from './components/ExamManagementView';
 import { SettingsView } from './components/SettingsView';
+import { LearningSessionView } from './components/LearningSessionView';
 import { DailyInputModal } from './components/DailyInputModal';
 import { UserProfileModal } from './components/UserProfileModal';
 import { LoginView } from './components/LoginView';
@@ -416,6 +417,23 @@ export default function App() {
               onOpenDailyInput={() => handleOpenDailyInput()}
               onOpenStudentDetail={handleOpenStudentDetail}
               onNavigate={(v) => setCurrentView(v)}
+            />
+          )}
+
+          {/* VIEW: MULAI PEMBELAJARAN (TIMER & ALUR HALAQAH) */}
+          {currentView === 'learning-session' && (
+            <LearningSessionView
+              students={viewStudents}
+              classes={classes}
+              teachers={teachers}
+              halaqahGroups={halaqahGroups}
+              records={viewRecords}
+              ummiRecords={viewUmmiRecords}
+              currentUser={currentUser}
+              currentTeacher={currentTeacher}
+              onRefreshData={loadAllData}
+              onOpenDailyInput={(studentId, tab) => handleOpenDailyInput(studentId, tab)}
+              onOpenStudentDetail={handleOpenStudentDetail}
             />
           )}
 
