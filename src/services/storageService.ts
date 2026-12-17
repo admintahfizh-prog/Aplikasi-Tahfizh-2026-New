@@ -70,7 +70,10 @@ import {
   onSnapshot,
   isFirestoreQuotaError,
   disableFirestoreNetwork,
-  enableFirestoreNetwork
+  enableFirestoreNetwork,
+  testFirestoreConnection,
+  handleFirestoreError,
+  OperationType
 } from './firebase';
 
 const STORAGE_KEYS = {
@@ -99,6 +102,7 @@ const STORAGE_KEYS = {
   CLOUD_SYNCED: 'tahfizh_smpia21_cloud_synced',
   QUOTA_EXCEEDED: 'tahfizh_smpia21_quota_exceeded',
   QUOTA_EXCEEDED_DATE: 'tahfizh_smpia21_quota_exceeded_date',
+  QUOTA_EXCEEDED_REASON: 'tahfizh_smpia21_quota_exceeded_reason',
   DELETED_IDS: 'tahfizh_smpia21_deleted_ids',
   MATERIALS_CURRICULUM_VER: 'tahfizh_smpia21_materials_curriculum_ver'
 };
@@ -136,12 +140,21 @@ function checkQuotaExceeded(): boolean {
   try {
     const flag = localStorage.getItem(STORAGE_KEYS.QUOTA_EXCEEDED) === 'true';
     if (!flag) return false;
+    // Clear legacy false-positive quota lockouts triggered by write timeouts
+    const reason = localStorage.getItem(STORAGE_KEYS.QUOTA_EXCEEDED_REASON);
+    if (reason !== 'firestore_resource_exhausted') {
+      localStorage.removeItem(STORAGE_KEYS.QUOTA_EXCEEDED);
+      localStorage.removeItem(STORAGE_KEYS.QUOTA_EXCEEDED_DATE);
+      localStorage.removeItem(STORAGE_KEYS.QUOTA_EXCEEDED_REASON);
+      return false;
+    }
     const savedDate = localStorage.getItem(STORAGE_KEYS.QUOTA_EXCEEDED_DATE);
     const today = getTodayUtcDateStr();
     // If a new UTC day has started, automatically reset the daily quota flag
     if (savedDate && savedDate !== today) {
       localStorage.removeItem(STORAGE_KEYS.QUOTA_EXCEEDED);
       localStorage.removeItem(STORAGE_KEYS.QUOTA_EXCEEDED_DATE);
+      localStorage.removeItem(STORAGE_KEYS.QUOTA_EXCEEDED_REASON);
       return false;
     }
     return true;
@@ -169,11 +182,13 @@ function markQuotaExceeded(exceeded: boolean): void {
     if (exceeded) {
       localStorage.setItem(STORAGE_KEYS.QUOTA_EXCEEDED, 'true');
       localStorage.setItem(STORAGE_KEYS.QUOTA_EXCEEDED_DATE, getTodayUtcDateStr());
+      localStorage.setItem(STORAGE_KEYS.QUOTA_EXCEEDED_REASON, 'firestore_resource_exhausted');
       stopRealtimeListeners();
       disableFirestoreNetwork();
     } else {
       localStorage.removeItem(STORAGE_KEYS.QUOTA_EXCEEDED);
       localStorage.removeItem(STORAGE_KEYS.QUOTA_EXCEEDED_DATE);
+      localStorage.removeItem(STORAGE_KEYS.QUOTA_EXCEEDED_REASON);
     }
   } catch {
     // Ignore storage error
@@ -187,10 +202,10 @@ if (checkQuotaExceeded()) {
   });
 }
 
-function withWriteTimeout<T>(promise: Promise<T>, ms = 3500): Promise<T> {
+function withWriteTimeout<T>(promise: Promise<T>, ms = 8000): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
-      reject(new Error('resource-exhausted: Firestore write stream timeout'));
+      reject(new Error('Firestore write timeout (koneksi lambat atau terputus)'));
     }, ms);
     promise
       .then(val => {
@@ -223,6 +238,22 @@ function markDeletedId(id: string): void {
     localStorage.setItem(STORAGE_KEYS.DELETED_IDS, JSON.stringify(Array.from(set)));
   } catch (e) {
     console.error('Error saving deleted ID:', e);
+  }
+}
+
+function unmarkDeletedIds(ids: string[]): void {
+  if (!ids || ids.length === 0) return;
+  try {
+    const set = getDeletedIdsSet();
+    let changed = false;
+    ids.forEach(id => {
+      if (set.delete(String(id))) changed = true;
+    });
+    if (changed) {
+      localStorage.setItem(STORAGE_KEYS.DELETED_IDS, JSON.stringify(Array.from(set)));
+    }
+  } catch (e) {
+    console.error('Error removing deleted IDs:', e);
   }
 }
 
@@ -270,12 +301,17 @@ function rEndSurah(r: MemorizationRecord): string {
 }
 
 // Background Cloud Sync Helpers
-async function syncCollectionToCloud(collectionName: string, items: any[]): Promise<void> {
+async function syncCollectionToCloud(collectionName: string, items: any[]): Promise<{ ok: boolean; error?: string; isQuota?: boolean }> {
   try {
-    if (!items || items.length === 0 || checkQuotaExceeded()) return;
+    if (!items || items.length === 0) return { ok: true };
+    if (checkQuotaExceeded()) {
+      return { ok: false, isQuota: true, error: 'Batas kuota harian Firebase Firestore tercapai.' };
+    }
     // Chunk items into batches of 300 (Firestore limit is 500)
     for (let i = 0; i < items.length; i += 300) {
-      if (checkQuotaExceeded()) return;
+      if (checkQuotaExceeded()) {
+        return { ok: false, isQuota: true, error: 'Batas kuota harian Firebase Firestore tercapai.' };
+      }
       const chunk = items.slice(i, i + 300);
       const batch = writeBatch(db);
       for (const item of chunk) {
@@ -284,46 +320,61 @@ async function syncCollectionToCloud(collectionName: string, items: any[]): Prom
         const sanitized = JSON.parse(JSON.stringify(item));
         batch.set(ref, sanitized, { merge: true });
       }
-      await withWriteTimeout(batch.commit(), 4000);
+      await withWriteTimeout(batch.commit(), 8000);
     }
     console.log(`[Cloud Sync] Synced ${items.length} docs to collection '${collectionName}'`);
-  } catch (err) {
+    return { ok: true };
+  } catch (err: any) {
     if (isFirestoreQuotaError(err)) {
       markQuotaExceeded(true);
-      return;
+      return { ok: false, isQuota: true, error: 'Batas kuota harian Firebase Firestore tercapai.' };
     }
+    handleFirestoreError(err, OperationType.WRITE, collectionName);
     console.warn(`[Cloud Sync] Batch write warning for ${collectionName}:`, err);
+    return { ok: false, error: err?.message || `Gagal menyimpan ke ${collectionName}` };
   }
 }
 
-async function syncDocToCloud(collectionName: string, id: string, data: any): Promise<void> {
+async function syncDocToCloud(collectionName: string, id: string, data: any): Promise<{ ok: boolean; error?: string; isQuota?: boolean }> {
   try {
-    if (!id || !data || checkQuotaExceeded()) return;
+    if (!id || !data) return { ok: false, error: 'Data tidak valid.' };
+    if (checkQuotaExceeded()) {
+      return { ok: false, isQuota: true, error: 'Batas kuota harian Firebase Firestore tercapai.' };
+    }
     const ref = doc(db, collectionName, String(id));
     const sanitized = JSON.parse(JSON.stringify(data));
-    await withWriteTimeout(setDoc(ref, sanitized, { merge: true }), 3500);
+    await withWriteTimeout(setDoc(ref, sanitized, { merge: true }), 8000);
     console.log(`[Cloud Sync] Synced doc '${collectionName}/${id}'`);
-  } catch (err) {
+    return { ok: true };
+  } catch (err: any) {
     if (isFirestoreQuotaError(err)) {
       markQuotaExceeded(true);
-      return;
+      return { ok: false, isQuota: true, error: 'Batas kuota harian Firebase Firestore tercapai.' };
     }
+    handleFirestoreError(err, OperationType.WRITE, `${collectionName}/${id}`);
     console.warn(`[Cloud Sync] Doc write warning for ${collectionName}/${id}:`, err);
+    return { ok: false, error: err?.message || `Gagal menyimpan ${collectionName}/${id}` };
   }
 }
 
-async function deleteDocFromCloud(collectionName: string, id: string): Promise<void> {
+async function deleteDocFromCloud(collectionName: string, id: string): Promise<{ ok: boolean; error?: string; isQuota?: boolean }> {
   try {
-    if (!id || checkQuotaExceeded()) return;
+    if (!id) return { ok: true };
+    if (checkQuotaExceeded()) {
+      return { ok: false, isQuota: true, error: 'Batas kuota harian Firebase Firestore tercapai.' };
+    }
     const ref = doc(db, collectionName, String(id));
-    await withWriteTimeout(deleteDoc(ref), 3500);
+    await withWriteTimeout(deleteDoc(ref), 8000);
     console.log(`[Cloud Sync] Deleted doc '${collectionName}/${id}'`);
-  } catch (err) {
+    return { ok: true };
+  } catch (err: any) {
     if (isFirestoreQuotaError(err)) {
       markQuotaExceeded(true);
-      return;
+      return { ok: false, isQuota: true, error: 'Batas kuota harian Firebase Firestore tercapai.' };
     }
+    handleFirestoreError(err, OperationType.DELETE, `${collectionName}/${id}`);
     console.warn(`[Cloud Sync] Delete warning for ${collectionName}/${id}:`, err);
+    return { ok: false, error: err?.message || `Gagal menghapus ${collectionName}/${id}` };
   }
 }
 
@@ -684,6 +735,28 @@ export const storageService = {
           }
         }, onListenerError('Kaldik'))
       );
+
+      // 14. Program Semester (Prosem) Per Halaqah
+      activeSnapshotUnsubscribers.push(
+        onSnapshot(collection(db, 'prosem_sheets'), (snap) => {
+          const list: ProsemSheet[] = [];
+          snap.forEach(d => {
+            const item = d.data() as ProsemSheet;
+            if (item) {
+              const ts = item._updatedAt || (item.updatedAt ? Date.parse(item.updatedAt) || 0 : 0);
+              list.push({ ...item, id: item.id || d.id, _updatedAt: ts });
+            }
+          });
+          if (list.length > 0) {
+            mergeCloudSnapshotWithLocal(
+              STORAGE_KEYS.PROSEM,
+              list,
+              'prosem_sheets'
+            );
+            this.notifyListeners();
+          }
+        }, onListenerError('Prosem sheets'))
+      );
     } catch (err) {
       if (isFirestoreQuotaError(err)) {
         markQuotaExceeded(true);
@@ -732,6 +805,7 @@ export const storageService = {
       }
 
       console.log('[Cloud Sync] Initializing Firestore Sync across devices...', { force });
+      await testFirestoreConnection();
 
       const isAlreadySeeded = localStorage.getItem(STORAGE_KEYS.CLOUD_SYNCED) === 'true';
       const deletedSet = getDeletedIdsSet();
@@ -1088,6 +1162,78 @@ export const storageService = {
         console.warn('[Cloud Sync] Kaldik sync note:', kErr);
       }
 
+      // 10c. Fetch & Merge Program Semester (Prosem) from prosem_sheets collection (with legacy app_settings/prosem_config fallback)
+      try {
+        const prosemColSnap = await getDocs(collection(db, 'prosem_sheets'));
+        const cloudProsemMap = new Map<string, ProsemSheet>();
+
+        prosemColSnap.forEach(d => {
+          const item = d.data() as ProsemSheet;
+          if (item && (item.id || d.id)) {
+            const id = String(item.id || d.id);
+            if (!deletedSet.has(id)) {
+              const ts = item._updatedAt || (item.updatedAt ? Date.parse(item.updatedAt) || 0 : 0);
+              cloudProsemMap.set(id, { ...item, id, _updatedAt: ts });
+            }
+          }
+        });
+
+        // Also check legacy app_settings/prosem_config if prosem_sheets is empty or older
+        const legacyProsemSnap = await getDoc(doc(db, 'app_settings', 'prosem_config'));
+        if (legacyProsemSnap.exists()) {
+          const legacyData = legacyProsemSnap.data() as { sheets?: ProsemSheet[]; updatedAt?: string };
+          if (Array.isArray(legacyData?.sheets)) {
+            const docTs = legacyData.updatedAt ? Date.parse(legacyData.updatedAt) || 0 : 0;
+            legacyData.sheets.forEach(ls => {
+              if (!ls || !ls.id || deletedSet.has(String(ls.id))) return;
+              const ts = ls._updatedAt || (ls.updatedAt ? Date.parse(ls.updatedAt) || docTs : docTs);
+              const existing = cloudProsemMap.get(String(ls.id));
+              if (!existing || ts > (existing._updatedAt || 0)) {
+                cloudProsemMap.set(String(ls.id), { ...ls, _updatedAt: ts });
+              }
+            });
+          }
+        }
+
+        const localProsem = this.getProsemSheets().filter(s => s && s.id && !deletedSet.has(String(s.id)));
+        const cloudList = Array.from(cloudProsemMap.values());
+
+        if (cloudList.length === 0) {
+          if (localProsem.length > 0 && !checkQuotaExceeded()) {
+            await syncCollectionToCloud('prosem_sheets', localProsem);
+          }
+        } else {
+          const mergedMap = new Map<string, ProsemSheet>();
+          cloudList.forEach(cs => mergedMap.set(String(cs.id), cs));
+          const toPush: ProsemSheet[] = [];
+
+          localProsem.forEach(ls => {
+            const id = String(ls.id);
+            const lsTs = ls._updatedAt || (ls.updatedAt ? Date.parse(ls.updatedAt) || 0 : 0);
+            const existingCloud = mergedMap.get(id);
+            if (!existingCloud) {
+              mergedMap.set(id, { ...ls, _updatedAt: lsTs });
+              toPush.push({ ...ls, _updatedAt: lsTs });
+            } else {
+              const cloudTs = existingCloud._updatedAt || (existingCloud.updatedAt ? Date.parse(existingCloud.updatedAt) || 0 : 0);
+              if (lsTs > cloudTs) {
+                mergedMap.set(id, { ...ls, _updatedAt: lsTs });
+                toPush.push({ ...ls, _updatedAt: lsTs });
+              }
+            }
+          });
+
+          const mergedProsem = Array.from(mergedMap.values());
+          setItem(STORAGE_KEYS.PROSEM, mergedProsem);
+
+          if ((toPush.length > 0 || prosemColSnap.empty) && !checkQuotaExceeded()) {
+            await syncCollectionToCloud('prosem_sheets', prosemColSnap.empty ? mergedProsem : toPush);
+          }
+        }
+      } catch (pErr) {
+        console.warn('[Cloud Sync] Prosem sync note:', pErr);
+      }
+
       // 11. Fetch & Merge Users
       const usrSnap = await getDocs(collection(db, 'users'));
       const cloudUsers: User[] = [];
@@ -1137,6 +1283,12 @@ export const storageService = {
       await syncCollectionToCloud('users', this.getUsers());
       await syncCollectionToCloud('targets', this.getTargets());
       await syncCollectionToCloud('materials', this.getMaterials());
+      const prosemSheets = this.getProsemSheets();
+      await syncCollectionToCloud('prosem_sheets', prosemSheets);
+      await syncDocToCloud('app_settings', 'prosem_config', {
+        sheets: prosemSheets,
+        updatedAt: new Date().toISOString()
+      });
       await syncDocToCloud('app_settings', 'config', this.getSettings());
       await syncDocToCloud('app_settings', 'kaldik_by_year_config', {
         entries: getItem<Record<string, KaldikData>>(STORAGE_KEYS.KALDIK_BY_YEAR, {}),
@@ -3299,8 +3451,11 @@ export const storageService = {
   },
 
   getProsemSheets(): ProsemSheet[] {
-    const raw = getItem<ProsemSheet[]>(STORAGE_KEYS.PROSEM, INITIAL_PROSEM_SHEETS);
-    const list = raw && raw.length > 0 ? raw : INITIAL_PROSEM_SHEETS;
+    const deletedSet = getDeletedIdsSet();
+    const hasSavedProsem = localStorage.getItem(STORAGE_KEYS.PROSEM) !== null;
+    const raw = getItem<ProsemSheet[]>(STORAGE_KEYS.PROSEM, INITIAL_PROSEM_SHEETS)
+      .filter(s => s && s.id && !deletedSet.has(String(s.id)));
+    const list = raw.length > 0 ? raw : (hasSavedProsem ? [] : INITIAL_PROSEM_SHEETS);
     let modified = false;
     const enriched = list.map((s, idx) => {
       let hName = s.halaqahName;
@@ -3310,7 +3465,7 @@ export const storageService = {
       let sTitle = s.signMusyrifTitle || 'Guru / Musyrif Halaqah';
       let sName = s.signMusyrifName || (mName ? `(${mName})` : '(Ustadz / Ustadzah)');
 
-      if (!hName) {
+      if (hName === undefined) {
         modified = true;
         if (idx === 0 || s.id.includes('sem1-jilid1')) {
           hId = 'hlq-1';
@@ -3347,27 +3502,142 @@ export const storageService = {
     }
     return enriched;
   },
-  saveProsemSheets(sheets: ProsemSheet[]): void {
-    setItem(STORAGE_KEYS.PROSEM, sheets);
-    syncDocToCloud('app_settings', 'prosem_config', { sheets, updatedAt: new Date().toISOString() });
+  async saveProsemSheetsAsync(
+    sheets: ProsemSheet[]
+  ): Promise<{ success: boolean; cloudSynced: boolean; error?: string; isQuotaExceeded?: boolean }> {
+    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const stampedSheets = sheets.map(s => ({
+      ...s,
+      updatedAt: nowIso,
+      _updatedAt: nowMs
+    }));
+    unmarkDeletedIds(stampedSheets.map(s => String(s.id)));
+    setItem(STORAGE_KEYS.PROSEM, stampedSheets);
     this.notifyListeners();
+
+    const colRes = await syncCollectionToCloud('prosem_sheets', stampedSheets);
+    if (colRes.ok) {
+      // Also mirror metadata/backup in app_settings/prosem_config (best-effort)
+      syncDocToCloud('app_settings', 'prosem_config', { sheets: stampedSheets, updatedAt: nowIso }).catch(() => {});
+      return { success: true, cloudSynced: true };
+    }
+    return {
+      success: true,
+      cloudSynced: false,
+      error: colRes.error,
+      isQuotaExceeded: colRes.isQuota
+    };
   },
-  saveProsemSheet(sheet: ProsemSheet): void {
+  saveProsemSheets(sheets: ProsemSheet[]): void {
+    void this.saveProsemSheetsAsync(sheets);
+  },
+  async saveProsemSheetAsync(
+    sheet: ProsemSheet
+  ): Promise<{ success: boolean; cloudSynced: boolean; error?: string; isQuotaExceeded?: boolean }> {
+    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
     const sheets = this.getProsemSheets();
     const idx = sheets.findIndex(s => s.id === sheet.id);
     const updatedSheet: ProsemSheet = {
       ...sheet,
-      updatedAt: new Date().toISOString()
+      updatedAt: nowIso,
+      _updatedAt: nowMs
     };
+    const nextSheets = [...sheets];
     if (idx >= 0) {
-      sheets[idx] = updatedSheet;
+      nextSheets[idx] = updatedSheet;
     } else {
-      sheets.push(updatedSheet);
+      nextSheets.push(updatedSheet);
     }
-    this.saveProsemSheets(sheets);
+    unmarkDeletedIds([String(updatedSheet.id)]);
+    setItem(STORAGE_KEYS.PROSEM, nextSheets);
+    this.notifyListeners();
+
+    const docRes = await syncDocToCloud('prosem_sheets', String(updatedSheet.id), updatedSheet);
+    if (docRes.ok) {
+      syncDocToCloud('app_settings', 'prosem_config', { sheets: nextSheets, updatedAt: nowIso }).catch(() => {});
+      return { success: true, cloudSynced: true };
+    }
+    return {
+      success: true,
+      cloudSynced: false,
+      error: docRes.error,
+      isQuotaExceeded: docRes.isQuota
+    };
+  },
+  saveProsemSheet(sheet: ProsemSheet): void {
+    void this.saveProsemSheetAsync(sheet);
+  },
+  async deleteProsemSheetAsync(
+    sheetId: string
+  ): Promise<{ success: boolean; cloudSynced: boolean; error?: string; isQuotaExceeded?: boolean }> {
+    markDeletedId(sheetId);
+    const nextSheets = this.getProsemSheets().filter(s => s.id !== sheetId);
+    setItem(STORAGE_KEYS.PROSEM, nextSheets);
+    this.notifyListeners();
+
+    const delRes = await deleteDocFromCloud('prosem_sheets', sheetId);
+    if (delRes.ok) {
+      syncDocToCloud('app_settings', 'prosem_config', {
+        sheets: nextSheets,
+        updatedAt: new Date().toISOString()
+      }).catch(() => {});
+      return { success: true, cloudSynced: true };
+    }
+    return {
+      success: true,
+      cloudSynced: false,
+      error: delRes.error,
+      isQuotaExceeded: delRes.isQuota
+    };
+  },
+  async resetProsemSheetsAsync(): Promise<{
+    sheets: ProsemSheet[];
+    cloudSynced: boolean;
+    error?: string;
+    isQuotaExceeded?: boolean;
+  }> {
+    const existing = this.getProsemSheets();
+    const initialIds = new Set(INITIAL_PROSEM_SHEETS.map(s => s.id));
+    const customIds = existing.filter(s => !initialIds.has(s.id)).map(s => s.id);
+    customIds.forEach(id => markDeletedId(id));
+
+    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const fresh = (JSON.parse(JSON.stringify(INITIAL_PROSEM_SHEETS)) as ProsemSheet[]).map(s => ({
+      ...s,
+      updatedAt: nowIso,
+      _updatedAt: nowMs
+    }));
+    unmarkDeletedIds(fresh.map(s => s.id));
+    setItem(STORAGE_KEYS.PROSEM, fresh);
+    this.notifyListeners();
+
+    for (const cid of customIds) {
+      await deleteDocFromCloud('prosem_sheets', cid);
+    }
+    const colRes = await syncCollectionToCloud('prosem_sheets', fresh);
+    if (colRes.ok) {
+      syncDocToCloud('app_settings', 'prosem_config', { sheets: fresh, updatedAt: nowIso }).catch(() => {});
+      return { sheets: fresh, cloudSynced: true };
+    }
+    return {
+      sheets: fresh,
+      cloudSynced: false,
+      error: colRes.error,
+      isQuotaExceeded: colRes.isQuota
+    };
   },
   resetProsemSheets(): ProsemSheet[] {
-    const fresh = JSON.parse(JSON.stringify(INITIAL_PROSEM_SHEETS)) as ProsemSheet[];
+    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const fresh = (JSON.parse(JSON.stringify(INITIAL_PROSEM_SHEETS)) as ProsemSheet[]).map(s => ({
+      ...s,
+      updatedAt: nowIso,
+      _updatedAt: nowMs
+    }));
+    unmarkDeletedIds(fresh.map(s => s.id));
     this.saveProsemSheets(fresh);
     return fresh;
   },

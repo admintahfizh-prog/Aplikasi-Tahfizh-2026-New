@@ -66,6 +66,17 @@ export const MaterialsView: React.FC<MaterialsViewProps> = ({
     }
   };
 
+  const [, setSyncTick] = useState<number>(0);
+
+  useEffect(() => {
+    const unsubscribe = storageService.onSyncChange(() => {
+      setSyncTick(t => t + 1);
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
   // Quick-view document modal states
   const [showQuickViewModal, setShowQuickViewModal] = useState<boolean>(false);
   const [quickViewDocType, setQuickViewDocType] = useState<'kaldik' | 'prosem'>('kaldik');

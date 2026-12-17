@@ -113,6 +113,7 @@ export interface ProsemSheet {
   signMusyrifTitle?: string;
   signMusyrifName?: string;
   updatedAt?: string;
+  _updatedAt?: number;
 }
 
 // Helper to build a month's 31 days cleanly

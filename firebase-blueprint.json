@@ -200,6 +200,26 @@
         "notes": { "type": "string" }
       },
       "required": ["id", "studentId", "date", "status"]
+    },
+    "ProsemSheet": {
+      "title": "ProsemSheet",
+      "description": "Program Semester (Prosem) learning schedule per halaqah and jilid",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "semester": { "type": "string" },
+        "jilidLabel": { "type": "string" },
+        "title": { "type": "string" },
+        "lembaga": { "type": "string" },
+        "halaqahId": { "type": "string" },
+        "halaqahName": { "type": "string" },
+        "musyrifId": { "type": "string" },
+        "musyrifName": { "type": "string" },
+        "monthNames": { "type": "array" },
+        "rows": { "type": "array" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "semester", "jilidLabel", "title"]
     }
   },
   "firestore": {
@@ -254,6 +274,10 @@
     "/matrikulasi_records/{recordId}": {
       "schema": { "$ref": "#/entities/MatrikulasiRecord" },
       "description": "Collection of matriculation records"
+    },
+    "/prosem_sheets/{sheetId}": {
+      "schema": { "$ref": "#/entities/ProsemSheet" },
+      "description": "Collection of Program Semester (Prosem) sheets per halaqah"
     },
     "/app_settings/{settingId}": {
       "schema": { "$ref": "#/entities/AppSettings" },

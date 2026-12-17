@@ -68,6 +68,18 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
     }
   }, [isDirectEdit]);
 
+  useEffect(() => {
+    const unsubscribe = storageService.onSyncChange(() => {
+      if (!isEditing) {
+        setAvailableYears(storageService.getAvailableKaldikYears());
+        setKaldik(storageService.getKaldikData(activeCategory, selectedYear));
+      }
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [activeCategory, selectedYear, isEditing]);
+
   const [saveBanner, setSaveBanner] = useState<string | null>(null);
 
   const handleSwitchCategory = (cat: KaldikCategory) => {
@@ -1853,6 +1865,9 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
     () => selectedSheetIdProp || sheets[0]?.id || 'prosem-sem1-jilid1'
   );
   const [isEditing, setIsEditing] = useState<boolean>(isDirectEdit);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
+  const [confirmDeleteSheetId, setConfirmDeleteSheetId] = useState<string | null>(null);
 
   useEffect(() => {
     if (isDirectEdit) {
@@ -1865,6 +1880,18 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
       setActiveSheetId(selectedSheetIdProp);
     }
   }, [selectedSheetIdProp]);
+
+  // Keep Prosem sheets synced with Firestore startup sync & realtime multi-device updates
+  useEffect(() => {
+    const unsubscribe = storageService.onSyncChange(() => {
+      if (!isEditing && !hasUnsavedChanges) {
+        setSheets(storageService.getProsemSheets());
+      }
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [isEditing, hasUnsavedChanges]);
 
   // Halaqahs & Teachers for filters and modals
   const allHalaqahs = useMemo(() => {
@@ -1919,7 +1946,7 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
     [filteredSheets, activeSheetId, sheets]
   );
 
-  const [saveBanner, setSaveBanner] = useState<string | null>(null);
+  const [saveBanner, setSaveBanner] = useState<{ text: string; type: 'success' | 'warning' } | null>(null);
   const [showNewSheetModal, setShowNewSheetModal] = useState<boolean>(false);
   const [newSheetForm, setNewSheetForm] = useState<{
     semester: 'Semester I' | 'Semester II';
@@ -1937,27 +1964,78 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
     musyrifName: allHalaqahs[0]?.teacherName || allTeachers[0]?.name || 'Ustadz Ahmad Fauzan, Lc.'
   });
 
-  const showSavedMessage = (msg: string) => {
-    setSaveBanner(msg);
-    setTimeout(() => setSaveBanner(null), 3500);
+  const showSavedMessage = (text: string, type: 'success' | 'warning' = 'success') => {
+    setSaveBanner({ text, type });
+    setTimeout(() => setSaveBanner(null), 5000);
   };
 
   const updateActiveSheet = (updater: (sheet: ProsemSheet) => ProsemSheet) => {
     if (!activeSheet) return;
+    setHasUnsavedChanges(true);
     setSheets(prev => prev.map(s => (s.id === activeSheet.id ? updater(s) : s)));
   };
 
-  const handleSaveAllSheets = () => {
-    storageService.saveProsemSheets(sheets);
-    setIsEditing(false);
-    showSavedMessage('Program Semester (Prosem) berhasil disimpan.');
+  const handleSaveAllSheets = async () => {
+    setIsSaving(true);
+    try {
+      const res = await storageService.saveProsemSheetsAsync(sheets);
+      setSheets(storageService.getProsemSheets());
+      setHasUnsavedChanges(false);
+      setIsEditing(false);
+      if (res.cloudSynced) {
+        showSavedMessage('Program Semester (Prosem) berhasil disimpan ke database Firebase.', 'success');
+      } else {
+        showSavedMessage(
+          `Prosem tersimpan di perangkat lokal, namun gagal sinkron ke database Firebase (${res.error || 'periksa koneksi/kuota'}).`,
+          'warning'
+        );
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleResetProsem = () => {
-    const fresh = storageService.resetProsemSheets();
-    setSheets(fresh);
-    setActiveSheetId(fresh[0]?.id || 'prosem-sem1-jilid1');
-    showSavedMessage('Program Semester dikembalikan ke data standar.');
+  const handleResetProsem = async () => {
+    setIsSaving(true);
+    try {
+      const res = await storageService.resetProsemSheetsAsync();
+      setSheets(res.sheets);
+      setHasUnsavedChanges(false);
+      setActiveSheetId(res.sheets[0]?.id || 'prosem-sem1-jilid1');
+      if (res.cloudSynced) {
+        showSavedMessage('Program Semester dikembalikan ke data standar & tersimpan di database.', 'success');
+      } else {
+        showSavedMessage(
+          `Prosem direset di lokal, namun gagal sinkron ke database (${res.error || 'periksa koneksi'}).`,
+          'warning'
+        );
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleDeleteSheet = async (sheetId: string) => {
+    setIsSaving(true);
+    try {
+      const res = await storageService.deleteProsemSheetAsync(sheetId);
+      const next = storageService.getProsemSheets();
+      setSheets(next);
+      setConfirmDeleteSheetId(null);
+      if (activeSheetId === sheetId) {
+        setActiveSheetId(next[0]?.id || '');
+      }
+      if (res.cloudSynced) {
+        showSavedMessage('Lembar Prosem berhasil dihapus dari database.', 'success');
+      } else {
+        showSavedMessage(
+          `Lembar Prosem dihapus di lokal, namun gagal sinkron hapus ke database (${res.error || 'periksa koneksi'}).`,
+          'warning'
+        );
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleAddRow = () => {
@@ -1990,7 +2068,7 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
     });
   };
 
-  const handleCreateNewSheet = (e: React.FormEvent) => {
+  const handleCreateNewSheet = async (e: React.FormEvent) => {
     e.preventDefault();
     const isSem1 = newSheetForm.semester === 'Semester I';
     const newId = `prosem-${Date.now()}`;
@@ -2039,14 +2117,28 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
     };
 
     const updated = [...sheets, newSheet];
-    setSheets(updated);
-    storageService.saveProsemSheets(updated);
-    setActiveSheetId(newId);
-    setShowNewSheetModal(false);
-    setIsEditing(true);
-    showSavedMessage(
-      `Tabel Prosem ${newSheet.semester} (${newSheet.jilidLabel}) untuk ${newSheet.halaqahName} berhasil dibuat.`
-    );
+    setIsSaving(true);
+    try {
+      const res = await storageService.saveProsemSheetsAsync(updated);
+      setSheets(storageService.getProsemSheets());
+      setHasUnsavedChanges(false);
+      setActiveSheetId(newId);
+      setShowNewSheetModal(false);
+      setIsEditing(true);
+      if (res.cloudSynced) {
+        showSavedMessage(
+          `Tabel Prosem ${newSheet.semester} (${newSheet.jilidLabel}) untuk ${newSheet.halaqahName} berhasil dibuat & disimpan ke database Firebase.`,
+          'success'
+        );
+      } else {
+        showSavedMessage(
+          `Tabel Prosem berhasil dibuat secara lokal, namun gagal sinkron ke database (${res.error || 'periksa koneksi'}).`,
+          'warning'
+        );
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   // Calculate Total Pertemuan from rows or headerTatapMuka
@@ -2186,14 +2278,16 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
                   <button
                     type="button"
                     onClick={handleSaveAllSheets}
-                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                    disabled={isSaving}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer"
                   >
                     <Save className="w-3.5 h-3.5" />
-                    <span>Simpan Perubahan Prosem</span>
+                    <span>{isSaving ? 'Menyimpan ke Database...' : 'Simpan Perubahan Prosem'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleAddRow}
+                    disabled={isSaving}
                     className="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs flex items-center gap-1 transition cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
@@ -2201,8 +2295,10 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
                   </button>
                   <button
                     type="button"
+                    disabled={isSaving}
                     onClick={() => {
                       setSheets(storageService.getProsemSheets());
+                      setHasUnsavedChanges(false);
                       setIsEditing(false);
                     }}
                     className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition cursor-pointer"
@@ -2212,6 +2308,7 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
                   <button
                     type="button"
                     onClick={handleResetProsem}
+                    disabled={isSaving}
                     className="px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-semibold text-xs flex items-center gap-1 transition cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
@@ -2388,34 +2485,92 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
         </div>
 
         {canEdit && (
-          <button
-            type="button"
-            onClick={() => {
-              if (allHalaqahs.length > 0) {
-                const defaultHlq = allHalaqahs[0];
-                setNewSheetForm({
-                  semester: 'Semester I',
-                  jilidLabel: 'Jilid 1',
-                  halaqahId: defaultHlq.id,
-                  halaqahName: defaultHlq.name,
-                  musyrifId: defaultHlq.teacherId || allTeachers[0]?.id || 't-1',
-                  musyrifName: defaultHlq.teacherName || allTeachers[0]?.name || 'Ustadz Pembimbing'
-                });
-              }
-              setShowNewSheetModal(true);
-            }}
-            className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-bold flex items-center gap-1 transition cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>+ Buat Prosem Halaqah Baru</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {activeSheet && sheets.length > 1 && (
+              confirmDeleteSheetId === activeSheet.id ? (
+                <div className="flex items-center gap-1.5 bg-red-50 border border-red-200 px-2.5 py-1 rounded-lg">
+                  <span className="text-[11px] font-bold text-red-700">Hapus lembar ini?</span>
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => handleDeleteSheet(activeSheet.id)}
+                    className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Ya, Hapus
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteSheetId(null)}
+                    className="px-2 py-0.5 rounded bg-white border border-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteSheetId(activeSheet.id)}
+                  className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+                  title="Hapus lembar Prosem yang sedang dibuka"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Hapus Lembar</span>
+                </button>
+              )
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (allHalaqahs.length > 0) {
+                  const defaultHlq = allHalaqahs[0];
+                  setNewSheetForm({
+                    semester: 'Semester I',
+                    jilidLabel: 'Jilid 1',
+                    halaqahId: defaultHlq.id,
+                    halaqahName: defaultHlq.name,
+                    musyrifId: defaultHlq.teacherId || allTeachers[0]?.id || 't-1',
+                    musyrifName: defaultHlq.teacherName || allTeachers[0]?.name || 'Ustadz Pembimbing'
+                  });
+                }
+                setShowNewSheetModal(true);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>+ Buat Prosem Halaqah Baru</span>
+            </button>
+          </div>
         )}
       </div>
 
+      {hasUnsavedChanges && isEditing && (
+        <div className="no-print bg-amber-50 border border-amber-300 text-amber-950 px-4 py-2 rounded-xl text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+          <span>Ada perubahan Prosem yang belum disimpan ke database. Klik &ldquo;Simpan Perubahan Prosem&rdquo; agar tersimpan permanen.</span>
+          <button
+            type="button"
+            onClick={handleSaveAllSheets}
+            disabled={isSaving}
+            className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer"
+          >
+            {isSaving ? 'Menyimpan...' : 'Simpan Sekarang'}
+          </button>
+        </div>
+      )}
+
       {saveBanner && (
-        <div className="no-print bg-emerald-50 border border-emerald-300 text-emerald-900 px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>{saveBanner}</span>
+        <div
+          className={`no-print px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 border ${
+            saveBanner.type === 'warning'
+              ? 'bg-amber-50 border-amber-300 text-amber-950'
+              : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+          }`}
+        >
+          <CheckCircle2
+            className={`w-4 h-4 shrink-0 ${
+              saveBanner.type === 'warning' ? 'text-amber-600' : 'text-emerald-600'
+            }`}
+          />
+          <span>{saveBanner.text}</span>
         </div>
       )}
 
