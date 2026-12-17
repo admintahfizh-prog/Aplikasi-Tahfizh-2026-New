@@ -1849,6 +1849,16 @@ interface ProsemSectionProps {
   selectedSheetIdProp?: string;
 }
 
+const PROSEM_JILID_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'Jilid 1', label: 'Jilid 1 Dewasa' },
+  { value: 'Jilid 2', label: 'Jilid 2 Dewasa' },
+  { value: 'Jilid 3', label: 'Jilid 3 Dewasa' },
+  { value: "Al-Qur'an", label: "Al-Qur'an" },
+  { value: 'Gharib', label: 'Gharib' },
+  { value: 'Tajwid', label: 'Tajwid' },
+  { value: 'Tahfizh', label: 'Tahfizh' }
+];
+
 export const ProsemSection: React.FC<ProsemSectionProps> = ({
   userRole,
   currentUser,
@@ -1922,9 +1932,9 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
       }
       // Jilid filter
       if (filterJilid !== 'all') {
-        const matchesJilid =
-          s.jilidLabel.toLowerCase().trim() === filterJilid.toLowerCase().trim();
-        if (!matchesJilid) return false;
+        const cleanSheetJilid = s.jilidLabel.replace(/\s*dewasa/i, '').toLowerCase().trim();
+        const cleanFilterJilid = filterJilid.replace(/\s*dewasa/i, '').toLowerCase().trim();
+        if (cleanSheetJilid !== cleanFilterJilid) return false;
       }
       // Musyrif filter
       if (filterMusyrif !== 'all') {
@@ -2406,9 +2416,9 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
               className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#D4AF37]"
             >
               <option value="all">Semua Jilid / Jenjang</option>
-              {['Jilid 1', 'Jilid 2', 'Jilid 3', 'Jilid 4', 'Jilid 5', 'Jilid 6', 'Al-Qur\'an', 'Tahfizh', 'Gharib', 'Tajwid'].map(j => (
-                <option key={j} value={j}>
-                  {j}
+              {PROSEM_JILID_OPTIONS.map(opt => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
             </select>
@@ -3294,8 +3304,8 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
                     onChange={e => setNewSheetForm({ ...newSheetForm, jilidLabel: e.target.value })}
                     className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-xs"
                   >
-                    {['Jilid 1', 'Jilid 2', 'Jilid 3', 'Jilid 4', 'Jilid 5', 'Jilid 6', 'Al-Qur\'an', 'Tahfizh', 'Gharib', 'Tajwid'].map(j => (
-                      <option key={j} value={j}>{j}</option>
+                    {PROSEM_JILID_OPTIONS.map(opt => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
                     ))}
                   </select>
                 </div>
