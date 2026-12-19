@@ -12,6 +12,7 @@ import {
   writeBatch,
   onSnapshot,
   query,
+  where,
   orderBy,
   getDocFromServer,
   setLogLevel,
@@ -143,6 +144,7 @@ export {
   writeBatch, 
   onSnapshot, 
   query, 
+  where,
   orderBy,
   getDocFromServer
 };

@@ -68,6 +68,8 @@ import {
   deleteDoc, 
   writeBatch,
   onSnapshot,
+  query,
+  where,
   isFirestoreQuotaError,
   disableFirestoreNetwork,
   enableFirestoreNetwork,
@@ -99,6 +101,8 @@ const STORAGE_KEYS = {
   KALDIK_BY_YEAR: 'tahfizh_smpia21_kaldik_by_year_v1',
   KALDIK_CUSTOM_YEARS: 'tahfizh_smpia21_kaldik_custom_years_v1',
   PROSEM: 'tahfizh_smpia21_prosem_v1',
+  PROSEM_PENDING_IDS: 'tahfizh_smpia21_prosem_pending_ids',
+  PROSEM_DELETED_IDS: 'tahfizh_smpia21_prosem_deleted_ids',
   CLOUD_SYNCED: 'tahfizh_smpia21_cloud_synced',
   QUOTA_EXCEEDED: 'tahfizh_smpia21_quota_exceeded',
   QUOTA_EXCEEDED_DATE: 'tahfizh_smpia21_quota_exceeded_date',
@@ -257,6 +261,89 @@ function unmarkDeletedIds(ids: string[]): void {
   }
 }
 
+function getIdSetFromStorage(key: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return new Set(Array.isArray(arr) ? arr.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveIdSetToStorage(key: string, set: Set<string>): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(Array.from(set)));
+  } catch (e) {
+    console.error(`Error saving ID set ${key}:`, e);
+  }
+}
+
+function getProsemDeletedIdsSet(): Set<string> {
+  const prosemDel = getIdSetFromStorage(STORAGE_KEYS.PROSEM_DELETED_IDS);
+  return prosemDel;
+}
+
+function addProsemDeletedId(id: string): Set<string> {
+  const s = getProsemDeletedIdsSet();
+  if (id) {
+    s.add(String(id));
+    saveIdSetToStorage(STORAGE_KEYS.PROSEM_DELETED_IDS, s);
+  }
+  return s;
+}
+
+function removeProsemDeletedIds(ids: string[]): { set: Set<string>; changed: boolean } {
+  const s = getProsemDeletedIdsSet();
+  let changed = false;
+  ids.forEach(id => {
+    if (s.delete(String(id))) changed = true;
+  });
+  if (changed) {
+    saveIdSetToStorage(STORAGE_KEYS.PROSEM_DELETED_IDS, s);
+  }
+  return { set: s, changed };
+}
+
+function getProsemPendingIdsSet(): Set<string> {
+  return getIdSetFromStorage(STORAGE_KEYS.PROSEM_PENDING_IDS);
+}
+
+function addProsemPendingIds(ids: string[]): void {
+  const s = getProsemPendingIdsSet();
+  ids.forEach(id => {
+    if (id) s.add(String(id));
+  });
+  saveIdSetToStorage(STORAGE_KEYS.PROSEM_PENDING_IDS, s);
+}
+
+function removeProsemPendingIds(ids: string[]): void {
+  const s = getProsemPendingIdsSet();
+  let changed = false;
+  ids.forEach(id => {
+    if (s.delete(String(id))) changed = true;
+  });
+  if (changed) {
+    saveIdSetToStorage(STORAGE_KEYS.PROSEM_PENDING_IDS, s);
+  }
+}
+
+async function syncProsemConfigMeta(deletedIds: string[]): Promise<{ ok: boolean; error?: string; isQuota?: boolean }> {
+  const uniqueDeleted = Array.from(new Set(deletedIds.filter(Boolean).map(String))).slice(-500);
+  return syncDocToCloud(
+    'app_settings',
+    'prosem_config',
+    {
+      migratedToCollection: true,
+      initialized: true,
+      deletedIds: uniqueDeleted,
+      updatedAt: new Date().toISOString()
+    },
+    false
+  );
+}
+
 // Reentrancy guard to prevent recursive generation loops
 let isAutoGeneratingTermTargets = false;
 
@@ -301,7 +388,7 @@ function rEndSurah(r: MemorizationRecord): string {
 }
 
 // Background Cloud Sync Helpers
-async function syncCollectionToCloud(collectionName: string, items: any[]): Promise<{ ok: boolean; error?: string; isQuota?: boolean }> {
+async function syncCollectionToCloud(collectionName: string, items: any[], merge: boolean = true): Promise<{ ok: boolean; error?: string; isQuota?: boolean }> {
   try {
     if (!items || items.length === 0) return { ok: true };
     if (checkQuotaExceeded()) {
@@ -318,7 +405,11 @@ async function syncCollectionToCloud(collectionName: string, items: any[]): Prom
         if (!item || !item.id) continue;
         const ref = doc(db, collectionName, String(item.id));
         const sanitized = JSON.parse(JSON.stringify(item));
-        batch.set(ref, sanitized, { merge: true });
+        if (merge) {
+          batch.set(ref, sanitized, { merge: true });
+        } else {
+          batch.set(ref, sanitized);
+        }
       }
       await withWriteTimeout(batch.commit(), 8000);
     }
@@ -335,7 +426,7 @@ async function syncCollectionToCloud(collectionName: string, items: any[]): Prom
   }
 }
 
-async function syncDocToCloud(collectionName: string, id: string, data: any): Promise<{ ok: boolean; error?: string; isQuota?: boolean }> {
+async function syncDocToCloud(collectionName: string, id: string, data: any, merge: boolean = true): Promise<{ ok: boolean; error?: string; isQuota?: boolean }> {
   try {
     if (!id || !data) return { ok: false, error: 'Data tidak valid.' };
     if (checkQuotaExceeded()) {
@@ -343,7 +434,11 @@ async function syncDocToCloud(collectionName: string, id: string, data: any): Pr
     }
     const ref = doc(db, collectionName, String(id));
     const sanitized = JSON.parse(JSON.stringify(data));
-    await withWriteTimeout(setDoc(ref, sanitized, { merge: true }), 8000);
+    if (merge) {
+      await withWriteTimeout(setDoc(ref, sanitized, { merge: true }), 8000);
+    } else {
+      await withWriteTimeout(setDoc(ref, sanitized), 8000);
+    }
     console.log(`[Cloud Sync] Synced doc '${collectionName}/${id}'`);
     return { ok: true };
   } catch (err: any) {
@@ -736,26 +831,85 @@ export const storageService = {
         }, onListenerError('Kaldik'))
       );
 
-      // 14. Program Semester (Prosem) Per Halaqah
+      // 14. Program Semester (Prosem) Per Halaqah — authoritative snapshot sync (reflects deletions across devices)
       activeSnapshotUnsubscribers.push(
         onSnapshot(collection(db, 'prosem_sheets'), (snap) => {
-          const list: ProsemSheet[] = [];
+          const prosemDeletedSet = getProsemDeletedIdsSet();
+          const globalDeletedSet = getDeletedIdsSet();
+          const pendingIds = getProsemPendingIdsSet();
+          const cloudMap = new Map<string, ProsemSheet>();
+
           snap.forEach(d => {
             const item = d.data() as ProsemSheet;
-            if (item) {
-              const ts = item._updatedAt || (item.updatedAt ? Date.parse(item.updatedAt) || 0 : 0);
-              list.push({ ...item, id: item.id || d.id, _updatedAt: ts });
+            if (!item) return;
+            const docId = String(d.id);
+            const logicalId = String(item.id || d.id);
+            if (prosemDeletedSet.has(docId) || prosemDeletedSet.has(logicalId) || globalDeletedSet.has(docId) || globalDeletedSet.has(logicalId)) {
+              return;
+            }
+            const ts = item._updatedAt || (item.updatedAt ? Date.parse(item.updatedAt) || 0 : 0);
+            const existing = cloudMap.get(logicalId);
+            if (!existing || ts >= (existing._updatedAt || 0)) {
+              cloudMap.set(logicalId, { ...item, id: logicalId, _updatedAt: ts });
             }
           });
-          if (list.length > 0) {
-            mergeCloudSnapshotWithLocal(
-              STORAGE_KEYS.PROSEM,
-              list,
-              'prosem_sheets'
-            );
-            this.notifyListeners();
+
+          // Skip overwriting local data with an empty fromCache snapshot before server responds
+          if (snap.metadata.fromCache && cloudMap.size === 0) {
+            return;
           }
+
+          // Preserve only local sheets that are explicitly pending upload (offline saves)
+          const localList = getItem<ProsemSheet[]>(STORAGE_KEYS.PROSEM, []);
+          localList.forEach(localItem => {
+            if (!localItem || !localItem.id) return;
+            const idStr = String(localItem.id);
+            if (prosemDeletedSet.has(idStr) || globalDeletedSet.has(idStr)) return;
+            if (pendingIds.has(idStr)) {
+              const cloudItem = cloudMap.get(idStr);
+              const localTs = localItem._updatedAt || (localItem.updatedAt ? Date.parse(localItem.updatedAt) || 0 : 0);
+              const cloudTs = cloudItem ? (cloudItem._updatedAt || (cloudItem.updatedAt ? Date.parse(cloudItem.updatedAt) || 0 : 0)) : -1;
+              if (!cloudItem || localTs > cloudTs) {
+                cloudMap.set(idStr, localItem);
+              }
+            }
+          });
+
+          const nextList = Array.from(cloudMap.values());
+          setItem(STORAGE_KEYS.PROSEM, nextList);
+          this.notifyListeners();
         }, onListenerError('Prosem sheets'))
+      );
+
+      // 15. Prosem Metadata & Deletion Tombstones
+      activeSnapshotUnsubscribers.push(
+        onSnapshot(doc(db, 'app_settings', 'prosem_config'), (snap) => {
+          if (!snap.exists()) return;
+          const data = snap.data() as { deletedIds?: string[] };
+          if (Array.isArray(data?.deletedIds) && data.deletedIds.length > 0) {
+            const localDel = getProsemDeletedIdsSet();
+            const pendingIds = getProsemPendingIdsSet();
+            let changed = false;
+            data.deletedIds.forEach(rawId => {
+              const id = String(rawId);
+              if (pendingIds.has(id)) return;
+              if (!localDel.has(id)) {
+                localDel.add(id);
+                markDeletedId(id);
+                changed = true;
+              }
+            });
+            if (changed) {
+              saveIdSetToStorage(STORAGE_KEYS.PROSEM_DELETED_IDS, localDel);
+              const localProsem = getItem<ProsemSheet[]>(STORAGE_KEYS.PROSEM, []);
+              const filtered = localProsem.filter(s => s && s.id && !localDel.has(String(s.id)));
+              if (filtered.length !== localProsem.length) {
+                setItem(STORAGE_KEYS.PROSEM, filtered);
+                this.notifyListeners();
+              }
+            }
+          }
+        }, onListenerError('Prosem config'))
       );
     } catch (err) {
       if (isFirestoreQuotaError(err)) {
@@ -1162,73 +1316,134 @@ export const storageService = {
         console.warn('[Cloud Sync] Kaldik sync note:', kErr);
       }
 
-      // 10c. Fetch & Merge Program Semester (Prosem) from prosem_sheets collection (with legacy app_settings/prosem_config fallback)
+      // 10c. Fetch & Merge Program Semester (Prosem) from prosem_sheets collection (one-time migration from legacy app_settings/prosem_config)
       try {
+        const prosemConfigSnap = await getDoc(doc(db, 'app_settings', 'prosem_config'));
+        const prosemConfigData = prosemConfigSnap.exists()
+          ? (prosemConfigSnap.data() as {
+              migratedToCollection?: boolean;
+              initialized?: boolean;
+              deletedIds?: string[];
+              sheets?: ProsemSheet[];
+              updatedAt?: string;
+            })
+          : null;
+
+        const pendingIds = getProsemPendingIdsSet();
+        const prosemDeletedSet = getProsemDeletedIdsSet();
+        let metaNeedsUpdate = false;
+
+        // Merge server deletion tombstones (skip IDs actively being re-created/saved offline)
+        if (Array.isArray(prosemConfigData?.deletedIds)) {
+          prosemConfigData.deletedIds.forEach(rawId => {
+            const id = String(rawId);
+            if (!pendingIds.has(id)) {
+              prosemDeletedSet.add(id);
+              deletedSet.add(id);
+              markDeletedId(id);
+            }
+          });
+          saveIdSetToStorage(STORAGE_KEYS.PROSEM_DELETED_IDS, prosemDeletedSet);
+        }
+
         const prosemColSnap = await getDocs(collection(db, 'prosem_sheets'));
         const cloudProsemMap = new Map<string, ProsemSheet>();
+        const staleCloudDocIdsToDelete: string[] = [];
 
         prosemColSnap.forEach(d => {
           const item = d.data() as ProsemSheet;
-          if (item && (item.id || d.id)) {
-            const id = String(item.id || d.id);
-            if (!deletedSet.has(id)) {
-              const ts = item._updatedAt || (item.updatedAt ? Date.parse(item.updatedAt) || 0 : 0);
-              cloudProsemMap.set(id, { ...item, id, _updatedAt: ts });
-            }
+          if (!item) return;
+          const docId = String(d.id);
+          const logicalId = String(item.id || d.id);
+          if (prosemDeletedSet.has(docId) || prosemDeletedSet.has(logicalId) || deletedSet.has(docId) || deletedSet.has(logicalId)) {
+            staleCloudDocIdsToDelete.push(docId);
+            return;
+          }
+          const ts = item._updatedAt || (item.updatedAt ? Date.parse(item.updatedAt) || 0 : 0);
+          const existing = cloudProsemMap.get(logicalId);
+          if (!existing || ts >= (existing._updatedAt || 0)) {
+            cloudProsemMap.set(logicalId, { ...item, id: logicalId, _updatedAt: ts });
           }
         });
 
-        // Also check legacy app_settings/prosem_config if prosem_sheets is empty or older
-        const legacyProsemSnap = await getDoc(doc(db, 'app_settings', 'prosem_config'));
-        if (legacyProsemSnap.exists()) {
-          const legacyData = legacyProsemSnap.data() as { sheets?: ProsemSheet[]; updatedAt?: string };
-          if (Array.isArray(legacyData?.sheets)) {
-            const docTs = legacyData.updatedAt ? Date.parse(legacyData.updatedAt) || 0 : 0;
-            legacyData.sheets.forEach(ls => {
-              if (!ls || !ls.id || deletedSet.has(String(ls.id))) return;
-              const ts = ls._updatedAt || (ls.updatedAt ? Date.parse(ls.updatedAt) || docTs : docTs);
-              const existing = cloudProsemMap.get(String(ls.id));
-              if (!existing || ts > (existing._updatedAt || 0)) {
-                cloudProsemMap.set(String(ls.id), { ...ls, _updatedAt: ts });
-              }
-            });
+        // Clean up any stale Firestore docs whose ID is in server/local deletion tombstones
+        if (staleCloudDocIdsToDelete.length > 0 && !checkQuotaExceeded()) {
+          for (const staleId of staleCloudDocIdsToDelete) {
+            await deleteDocFromCloud('prosem_sheets', staleId);
           }
         }
 
-        const localProsem = this.getProsemSheets().filter(s => s && s.id && !deletedSet.has(String(s.id)));
-        const cloudList = Array.from(cloudProsemMap.values());
+        // One-time migration from legacy app_settings/prosem_config (only if NOT migrated yet)
+        const alreadyMigrated = Boolean(prosemConfigData?.migratedToCollection || prosemConfigData?.initialized);
+        const hasLegacySheets = !alreadyMigrated && Array.isArray(prosemConfigData?.sheets) && prosemConfigData.sheets.length > 0;
+        const sheetsToPushMap = new Map<string, ProsemSheet>();
 
-        if (cloudList.length === 0) {
-          if (localProsem.length > 0 && !checkQuotaExceeded()) {
-            await syncCollectionToCloud('prosem_sheets', localProsem);
-          }
-        } else {
-          const mergedMap = new Map<string, ProsemSheet>();
-          cloudList.forEach(cs => mergedMap.set(String(cs.id), cs));
-          const toPush: ProsemSheet[] = [];
-
-          localProsem.forEach(ls => {
+        if (hasLegacySheets && prosemConfigData?.sheets) {
+          const docTs = prosemConfigData.updatedAt ? Date.parse(prosemConfigData.updatedAt) || 0 : 0;
+          prosemConfigData.sheets.forEach(ls => {
+            if (!ls || !ls.id) return;
             const id = String(ls.id);
-            const lsTs = ls._updatedAt || (ls.updatedAt ? Date.parse(ls.updatedAt) || 0 : 0);
-            const existingCloud = mergedMap.get(id);
-            if (!existingCloud) {
-              mergedMap.set(id, { ...ls, _updatedAt: lsTs });
-              toPush.push({ ...ls, _updatedAt: lsTs });
-            } else {
-              const cloudTs = existingCloud._updatedAt || (existingCloud.updatedAt ? Date.parse(existingCloud.updatedAt) || 0 : 0);
-              if (lsTs > cloudTs) {
-                mergedMap.set(id, { ...ls, _updatedAt: lsTs });
-                toPush.push({ ...ls, _updatedAt: lsTs });
-              }
+            if (prosemDeletedSet.has(id) || deletedSet.has(id)) return;
+            const ts = ls._updatedAt || (ls.updatedAt ? Date.parse(ls.updatedAt) || docTs : docTs);
+            const existing = cloudProsemMap.get(id);
+            if (!existing || ts > (existing._updatedAt || 0)) {
+              const migratedSheet = { ...ls, id, _updatedAt: ts };
+              cloudProsemMap.set(id, migratedSheet);
+              sheetsToPushMap.set(id, migratedSheet);
             }
           });
+          metaNeedsUpdate = true;
+        }
 
-          const mergedProsem = Array.from(mergedMap.values());
-          setItem(STORAGE_KEYS.PROSEM, mergedProsem);
+        const hasLocalSaved = localStorage.getItem(STORAGE_KEYS.PROSEM) !== null;
+        const localProsem = this.getProsemSheets().filter(
+          s => s && s.id && !prosemDeletedSet.has(String(s.id)) && !deletedSet.has(String(s.id))
+        );
 
-          if ((toPush.length > 0 || prosemColSnap.empty) && !checkQuotaExceeded()) {
-            await syncCollectionToCloud('prosem_sheets', prosemColSnap.empty ? mergedProsem : toPush);
+        // If collection is completely empty and never initialized/migrated before, seed initial sheets once
+        if (cloudProsemMap.size === 0 && !alreadyMigrated && !hasLegacySheets) {
+          if (localProsem.length > 0) {
+            localProsem.forEach(ls => {
+              cloudProsemMap.set(String(ls.id), ls);
+              sheetsToPushMap.set(String(ls.id), ls);
+            });
           }
+          metaNeedsUpdate = true;
+        } else if (hasLocalSaved) {
+          // Only push local-only/newer sheets that were created/edited offline (in pendingIds)
+          localProsem.forEach(ls => {
+            const id = String(ls.id);
+            if (!pendingIds.has(id)) return;
+            const lsTs = ls._updatedAt || (ls.updatedAt ? Date.parse(ls.updatedAt) || 0 : 0);
+            const existingCloud = cloudProsemMap.get(id);
+            const cloudTs = existingCloud
+              ? (existingCloud._updatedAt || (existingCloud.updatedAt ? Date.parse(existingCloud.updatedAt) || 0 : 0))
+              : -1;
+            if (!existingCloud || lsTs > cloudTs) {
+              cloudProsemMap.set(id, { ...ls, _updatedAt: lsTs });
+              sheetsToPushMap.set(id, { ...ls, _updatedAt: lsTs });
+            }
+          });
+        }
+
+        const mergedProsem = Array.from(cloudProsemMap.values());
+        setItem(STORAGE_KEYS.PROSEM, mergedProsem);
+
+        const sheetsToPush = Array.from(sheetsToPushMap.values());
+        if (sheetsToPush.length > 0 && !checkQuotaExceeded()) {
+          const pushRes = await syncCollectionToCloud('prosem_sheets', sheetsToPush, false);
+          if (pushRes.ok) {
+            removeProsemPendingIds(sheetsToPush.map(s => String(s.id)));
+          }
+        } else if (pendingIds.size > 0) {
+          // Pending local sheets were already matched by equal/newer cloud versions
+          const syncedIds = Array.from(pendingIds).filter(id => cloudProsemMap.has(id));
+          if (syncedIds.length > 0) removeProsemPendingIds(syncedIds);
+        }
+
+        // Purge any legacy sheets array from app_settings/prosem_config so deleted sheets can never resurrect
+        if ((metaNeedsUpdate || Boolean(prosemConfigData?.sheets)) && !checkQuotaExceeded()) {
+          await syncProsemConfigMeta(Array.from(prosemDeletedSet));
         }
       } catch (pErr) {
         console.warn('[Cloud Sync] Prosem sync note:', pErr);
@@ -1284,11 +1499,11 @@ export const storageService = {
       await syncCollectionToCloud('targets', this.getTargets());
       await syncCollectionToCloud('materials', this.getMaterials());
       const prosemSheets = this.getProsemSheets();
-      await syncCollectionToCloud('prosem_sheets', prosemSheets);
-      await syncDocToCloud('app_settings', 'prosem_config', {
-        sheets: prosemSheets,
-        updatedAt: new Date().toISOString()
-      });
+      const prosemPushRes = await syncCollectionToCloud('prosem_sheets', prosemSheets, false);
+      if (prosemPushRes.ok) {
+        removeProsemPendingIds(prosemSheets.map(s => String(s.id)));
+      }
+      await syncProsemConfigMeta(Array.from(getProsemDeletedIdsSet()));
       await syncDocToCloud('app_settings', 'config', this.getSettings());
       await syncDocToCloud('app_settings', 'kaldik_by_year_config', {
         entries: getItem<Record<string, KaldikData>>(STORAGE_KEYS.KALDIK_BY_YEAR, {}),
@@ -3452,9 +3667,14 @@ export const storageService = {
 
   getProsemSheets(): ProsemSheet[] {
     const deletedSet = getDeletedIdsSet();
+    const prosemDeletedSet = getProsemDeletedIdsSet();
     const hasSavedProsem = localStorage.getItem(STORAGE_KEYS.PROSEM) !== null;
     const raw = getItem<ProsemSheet[]>(STORAGE_KEYS.PROSEM, INITIAL_PROSEM_SHEETS)
-      .filter(s => s && s.id && !deletedSet.has(String(s.id)));
+      .filter(s => {
+        if (!s || !s.id) return false;
+        const id = String(s.id);
+        return !deletedSet.has(id) && !prosemDeletedSet.has(id);
+      });
     const list = raw.length > 0 ? raw : (hasSavedProsem ? [] : INITIAL_PROSEM_SHEETS);
     let modified = false;
     const enriched = list.map((s, idx) => {
@@ -3512,14 +3732,19 @@ export const storageService = {
       updatedAt: nowIso,
       _updatedAt: nowMs
     }));
-    unmarkDeletedIds(stampedSheets.map(s => String(s.id)));
+    const savedIds = stampedSheets.map(s => String(s.id));
+    unmarkDeletedIds(savedIds);
+    const { set: deletedAfterUnmark, changed: deletedChanged } = removeProsemDeletedIds(savedIds);
+    addProsemPendingIds(savedIds);
     setItem(STORAGE_KEYS.PROSEM, stampedSheets);
     this.notifyListeners();
 
-    const colRes = await syncCollectionToCloud('prosem_sheets', stampedSheets);
+    const colRes = await syncCollectionToCloud('prosem_sheets', stampedSheets, false);
     if (colRes.ok) {
-      // Also mirror metadata/backup in app_settings/prosem_config (best-effort)
-      syncDocToCloud('app_settings', 'prosem_config', { sheets: stampedSheets, updatedAt: nowIso }).catch(() => {});
+      removeProsemPendingIds(savedIds);
+      if (deletedChanged) {
+        await syncProsemConfigMeta(Array.from(deletedAfterUnmark));
+      }
       return { success: true, cloudSynced: true };
     }
     return {
@@ -3550,13 +3775,19 @@ export const storageService = {
     } else {
       nextSheets.push(updatedSheet);
     }
-    unmarkDeletedIds([String(updatedSheet.id)]);
+    const idStr = String(updatedSheet.id);
+    unmarkDeletedIds([idStr]);
+    const { set: deletedAfterUnmark, changed: deletedChanged } = removeProsemDeletedIds([idStr]);
+    addProsemPendingIds([idStr]);
     setItem(STORAGE_KEYS.PROSEM, nextSheets);
     this.notifyListeners();
 
-    const docRes = await syncDocToCloud('prosem_sheets', String(updatedSheet.id), updatedSheet);
+    const docRes = await syncDocToCloud('prosem_sheets', idStr, updatedSheet, false);
     if (docRes.ok) {
-      syncDocToCloud('app_settings', 'prosem_config', { sheets: nextSheets, updatedAt: nowIso }).catch(() => {});
+      removeProsemPendingIds([idStr]);
+      if (deletedChanged) {
+        await syncProsemConfigMeta(Array.from(deletedAfterUnmark));
+      }
       return { success: true, cloudSynced: true };
     }
     return {
@@ -3572,25 +3803,57 @@ export const storageService = {
   async deleteProsemSheetAsync(
     sheetId: string
   ): Promise<{ success: boolean; cloudSynced: boolean; error?: string; isQuotaExceeded?: boolean }> {
-    markDeletedId(sheetId);
-    const nextSheets = this.getProsemSheets().filter(s => s.id !== sheetId);
+    const idStr = String(sheetId).trim();
+    if (!idStr) {
+      return { success: false, cloudSynced: false, error: 'ID lembar Prosem tidak valid.' };
+    }
+
+    // 1. Mark tombstone locally & clear any pending offline write for this ID
+    markDeletedId(idStr);
+    const updatedDeletedSet = addProsemDeletedId(idStr);
+    removeProsemPendingIds([idStr]);
+
+    const nextSheets = this.getProsemSheets().filter(s => String(s.id) !== idStr);
     setItem(STORAGE_KEYS.PROSEM, nextSheets);
     this.notifyListeners();
 
-    const delRes = await deleteDocFromCloud('prosem_sheets', sheetId);
-    if (delRes.ok) {
-      syncDocToCloud('app_settings', 'prosem_config', {
-        sheets: nextSheets,
-        updatedAt: new Date().toISOString()
-      }).catch(() => {});
-      return { success: true, cloudSynced: true };
+    // 2. Delete direct document path prosem_sheets/{id}
+    const delRes = await deleteDocFromCloud('prosem_sheets', idStr);
+    if (!delRes.ok) {
+      return {
+        success: false,
+        cloudSynced: false,
+        error: delRes.error,
+        isQuotaExceeded: delRes.isQuota
+      };
     }
-    return {
-      success: true,
-      cloudSynced: false,
-      error: delRes.error,
-      isQuotaExceeded: delRes.isQuota
-    };
+
+    // 3. Also delete any legacy document in prosem_sheets whose field `id` equals idStr (if doc ID differed)
+    try {
+      if (!checkQuotaExceeded()) {
+        const dupSnap = await getDocs(query(collection(db, 'prosem_sheets'), where('id', '==', idStr)));
+        for (const d of dupSnap.docs) {
+          if (d.id !== idStr) {
+            await deleteDocFromCloud('prosem_sheets', d.id);
+          }
+        }
+      }
+    } catch (qErr) {
+      console.warn('[Cloud Sync] Prosem duplicate cleanup warning:', qErr);
+    }
+
+    // 4. Await metadata tombstone sync (and purge any legacy sheets array inside app_settings/prosem_config)
+    const metaRes = await syncProsemConfigMeta(Array.from(updatedDeletedSet));
+    if (!metaRes.ok) {
+      return {
+        success: false,
+        cloudSynced: false,
+        error: metaRes.error || 'Gagal memperbarui status hapus pada metadata database.',
+        isQuotaExceeded: metaRes.isQuota
+      };
+    }
+
+    return { success: true, cloudSynced: true };
   },
   async resetProsemSheetsAsync(): Promise<{
     sheets: ProsemSheet[];
@@ -3599,9 +3862,34 @@ export const storageService = {
     isQuotaExceeded?: boolean;
   }> {
     const existing = this.getProsemSheets();
-    const initialIds = new Set(INITIAL_PROSEM_SHEETS.map(s => s.id));
-    const customIds = existing.filter(s => !initialIds.has(s.id)).map(s => s.id);
-    customIds.forEach(id => markDeletedId(id));
+    const initialIds = new Set(INITIAL_PROSEM_SHEETS.map(s => String(s.id)));
+    const idsToDelete = new Set<string>();
+    existing.forEach(s => {
+      if (!initialIds.has(String(s.id))) idsToDelete.add(String(s.id));
+    });
+
+    // Also inspect Firestore prosem_sheets so orphaned custom docs are deleted cleanly on reset
+    try {
+      if (!checkQuotaExceeded()) {
+        const cloudSnap = await getDocs(collection(db, 'prosem_sheets'));
+        cloudSnap.forEach(d => {
+          const item = d.data() as ProsemSheet;
+          const logicalId = String(item?.id || d.id);
+          if (!initialIds.has(d.id) || !initialIds.has(logicalId)) {
+            idsToDelete.add(d.id);
+          }
+        });
+      }
+    } catch (err) {
+      console.warn('[Cloud Sync] Prosem reset scan warning:', err);
+    }
+
+    const customIds = Array.from(idsToDelete);
+    customIds.forEach(id => {
+      markDeletedId(id);
+      addProsemDeletedId(id);
+    });
+    removeProsemPendingIds(customIds);
 
     const nowIso = new Date().toISOString();
     const nowMs = Date.now();
@@ -3610,17 +3898,26 @@ export const storageService = {
       updatedAt: nowIso,
       _updatedAt: nowMs
     }));
-    unmarkDeletedIds(fresh.map(s => s.id));
+    const freshIds = fresh.map(s => String(s.id));
+    unmarkDeletedIds(freshIds);
+    const { set: deletedAfterUnmark } = removeProsemDeletedIds(freshIds);
+    addProsemPendingIds(freshIds);
     setItem(STORAGE_KEYS.PROSEM, fresh);
     this.notifyListeners();
 
     for (const cid of customIds) {
       await deleteDocFromCloud('prosem_sheets', cid);
     }
-    const colRes = await syncCollectionToCloud('prosem_sheets', fresh);
+    const colRes = await syncCollectionToCloud('prosem_sheets', fresh, false);
     if (colRes.ok) {
-      syncDocToCloud('app_settings', 'prosem_config', { sheets: fresh, updatedAt: nowIso }).catch(() => {});
-      return { sheets: fresh, cloudSynced: true };
+      removeProsemPendingIds(freshIds);
+      const metaRes = await syncProsemConfigMeta(Array.from(deletedAfterUnmark));
+      return {
+        sheets: fresh,
+        cloudSynced: metaRes.ok,
+        error: metaRes.error,
+        isQuotaExceeded: metaRes.isQuota
+      };
     }
     return {
       sheets: fresh,
@@ -3637,7 +3934,9 @@ export const storageService = {
       updatedAt: nowIso,
       _updatedAt: nowMs
     }));
-    unmarkDeletedIds(fresh.map(s => s.id));
+    const freshIds = fresh.map(s => String(s.id));
+    unmarkDeletedIds(freshIds);
+    removeProsemDeletedIds(freshIds);
     this.saveProsemSheets(fresh);
     return fresh;
   },

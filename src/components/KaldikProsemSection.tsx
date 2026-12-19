@@ -2032,14 +2032,18 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
       const next = storageService.getProsemSheets();
       setSheets(next);
       setConfirmDeleteSheetId(null);
-      if (activeSheetId === sheetId) {
+      setHasUnsavedChanges(false);
+      if (activeSheetId === sheetId || !next.some(s => s.id === activeSheetId)) {
         setActiveSheetId(next[0]?.id || '');
       }
+      if (next.length === 0) {
+        setIsEditing(false);
+      }
       if (res.cloudSynced) {
-        showSavedMessage('Lembar Prosem berhasil dihapus dari database.', 'success');
+        showSavedMessage('Lembar Prosem berhasil dihapus dari database Firebase.', 'success');
       } else {
         showSavedMessage(
-          `Lembar Prosem dihapus di lokal, namun gagal sinkron hapus ke database (${res.error || 'periksa koneksi'}).`,
+          `Lembar Prosem dihapus di lokal, namun gagal dihapus dari database Firebase (${res.error || 'periksa koneksi'}).`,
           'warning'
         );
       }
@@ -2496,7 +2500,7 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
 
         {canEdit && (
           <div className="flex flex-wrap items-center gap-2">
-            {activeSheet && sheets.length > 1 && (
+            {activeSheet && (
               confirmDeleteSheetId === activeSheet.id ? (
                 <div className="flex items-center gap-1.5 bg-red-50 border border-red-200 px-2.5 py-1 rounded-lg">
                   <span className="text-[11px] font-bold text-red-700">Hapus lembar ini?</span>
@@ -2504,12 +2508,13 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
                     type="button"
                     disabled={isSaving}
                     onClick={() => handleDeleteSheet(activeSheet.id)}
-                    className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer"
+                    className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer"
                   >
-                    Ya, Hapus
+                    {isSaving ? 'Menghapus...' : 'Ya, Hapus'}
                   </button>
                   <button
                     type="button"
+                    disabled={isSaving}
                     onClick={() => setConfirmDeleteSheetId(null)}
                     className="px-2 py-0.5 rounded bg-white border border-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer"
                   >
@@ -2519,8 +2524,9 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
               ) : (
                 <button
                   type="button"
+                  disabled={isSaving}
                   onClick={() => setConfirmDeleteSheetId(activeSheet.id)}
-                  className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-700 border border-red-200 text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
                   title="Hapus lembar Prosem yang sedang dibuka"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -2584,29 +2590,46 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
         </div>
       )}
 
-      {/* When no sheet matches filters */}
+      {/* When no sheets exist or no sheet matches filters */}
       {filteredSheets.length === 0 && (
         <div className="bg-white p-12 rounded-xl border border-slate-200 text-center space-y-3">
           <Table2 className="w-10 h-10 text-slate-300 mx-auto" />
           <h3 className="font-bold text-slate-800 text-sm">
-            Tidak Ada Lembar Prosem Sesuai Kriteria Filter
+            {sheets.length === 0
+              ? 'Belum Ada Lembar Prosem Tersimpan'
+              : 'Tidak Ada Lembar Prosem Sesuai Kriteria Filter'}
           </h3>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
-            Belum ada Program Semester untuk Halaqah atau Musyrif yang dipilih. Silakan buat lembar Prosem baru untuk halaqah ini atau klik reset filter.
+            {sheets.length === 0
+              ? 'Semua lembar Program Semester telah dihapus. Buat lembar Prosem baru atau pulihkan data standar.'
+              : 'Belum ada Program Semester untuk Halaqah atau Musyrif yang dipilih. Silakan buat lembar Prosem baru untuk halaqah ini atau klik reset filter.'}
           </p>
-          <div className="flex justify-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setFilterHalaqah('all');
-                setFilterJilid('all');
-                setFilterMusyrif('all');
-                setFilterSemester('all');
-              }}
-              className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-lg cursor-pointer"
-            >
-              Reset Filter
-            </button>
+          <div className="flex flex-wrap justify-center gap-2 pt-1">
+            {sheets.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterHalaqah('all');
+                  setFilterJilid('all');
+                  setFilterMusyrif('all');
+                  setFilterSemester('all');
+                }}
+                className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-lg cursor-pointer"
+              >
+                Reset Filter
+              </button>
+            )}
+            {canEdit && sheets.length === 0 && (
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={handleResetProsem}
+                className="px-3.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-semibold text-xs rounded-lg cursor-pointer flex items-center gap-1"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Pulihkan Standar</span>
+              </button>
+            )}
             {canEdit && (
               <button
                 type="button"
