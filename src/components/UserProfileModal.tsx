@@ -21,6 +21,7 @@ import { User, Student, Teacher } from '../types';
 import { storageService } from '../services/storageService';
 import { AvatarBadge } from './AvatarBadge';
 import { fileToCompressedBase64 } from '../utils/imageUtils';
+import { useConfirm } from './ConfirmDialog';
 
 interface UserProfileModalProps {
   currentUser: User;
@@ -35,6 +36,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onClose,
   onUpdateUser
 }) => {
+  const confirmDialog = useConfirm();
   if (!isOpen) return null;
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -283,7 +285,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 {avatar && (
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
+                      const ok = await confirmDialog({
+                        title: 'Hapus Foto Profil?',
+                        message: 'Apakah Anda yakin ingin menghapus foto profil ini?',
+                        itemName: currentUser.name,
+                        confirmLabel: 'Ya, Hapus Foto'
+                      });
+                      if (!ok) return;
                       setAvatar('');
                       if (linkedStudent) setStudentPhoto('');
                     }}

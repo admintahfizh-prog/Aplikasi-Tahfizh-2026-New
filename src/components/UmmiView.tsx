@@ -31,6 +31,7 @@ import { UmmiRecord, Student, Teacher, ClassItem, Role } from '../types';
 import { UMMI_SYLLABUS, UMMI_JILIDS, UmmiTopicDetail } from '../data/ummiData';
 import { storageService } from '../services/storageService';
 import { AvatarBadge } from './AvatarBadge';
+import { useConfirm } from './ConfirmDialog';
 import { CameraAndBarcodeScannerBox } from './CameraAndBarcodeScannerBox';
 import { buildStudentQrCodeBadgeId } from './QrAttendancePanel';
 import { getGradeFromScore, getGradeBadgeClass } from '../utils/gradeConversion';
@@ -70,6 +71,7 @@ export const UmmiView: React.FC<UmmiViewProps> = ({
   onEditRecord,
   onDeleteRecord
 }) => {
+  const confirmDialog = useConfirm();
   // Tabs: 'all-classes' (Primary) | 'log' | 'syllabus'
   const [activeTab, setActiveTab] = useState<'all-classes' | 'log' | 'syllabus'>('all-classes');
 
@@ -296,11 +298,17 @@ export const UmmiView: React.FC<UmmiViewProps> = ({
     return 0;
   });
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     const target = ummiRecords.find(r => r.id === id);
     if (target) {
       setDeleteConfirmRecord(target);
     } else {
+      const ok = await confirmDialog({
+        title: 'Yakin Ingin Menghapus Evaluasi Ummi?',
+        message: 'Apakah Anda yakin ingin menghapus data evaluasi Ummi ini?',
+        confirmLabel: 'Ya, Hapus Data'
+      });
+      if (!ok) return;
       if (onDeleteRecord) {
         onDeleteRecord(id);
       } else {

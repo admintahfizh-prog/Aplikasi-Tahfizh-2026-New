@@ -39,6 +39,7 @@ import {
   getUmmiRecordCapaianShort,
   getStudentUmmiSurahAyah
 } from '../utils/ummiHelper';
+import { useConfirm } from './ConfirmDialog';
 
 interface StudentRaportCardProps {
   student: Student;
@@ -69,6 +70,7 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
   onUpdateStudent,
   onClose
 }) => {
+  const confirmDialog = useConfirm();
   const isWali = userRole === 'wali';
   // Class Filter & Sort for Quick Student Navigation
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>(student.classId || '');
@@ -221,7 +223,13 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
     }
   };
 
-  const handleRemoveWaliKelasSignature = () => {
+  const handleRemoveWaliKelasSignature = async () => {
+    const ok = await confirmDialog({
+      title: 'Hapus Tanda Tangan Wali Kelas?',
+      message: 'Apakah Anda yakin ingin menghapus gambar tanda tangan wali kelas ini?',
+      confirmLabel: 'Ya, Hapus'
+    });
+    if (!ok) return;
     setWaliKelasSignatureUrl(null);
   };
 
@@ -639,7 +647,13 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleRemoveYayasanLogo = () => {
+  const handleRemoveYayasanLogo = async () => {
+    const ok = await confirmDialog({
+      title: 'Hapus Logo Yayasan?',
+      message: 'Apakah Anda yakin ingin menghapus Logo Yayasan dari pengaturan raport?',
+      confirmLabel: 'Ya, Hapus Logo'
+    });
+    if (!ok) return;
     setYayasanLogoUrl('');
     const current = storageService.getSettings();
     storageService.saveSettings({ ...current, yayasanLogoUrl: '' });
@@ -682,7 +696,13 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleRemoveRaportFrame = () => {
+  const handleRemoveRaportFrame = async () => {
+    const ok = await confirmDialog({
+      title: 'Hapus Bingkai Raport?',
+      message: 'Apakah Anda yakin ingin menghapus gambar Bingkai Raport (PNG)?',
+      confirmLabel: 'Ya, Hapus Bingkai'
+    });
+    if (!ok) return;
     setRaportFrameUrl('');
     const current = storageService.getSettings();
     storageService.saveSettings({ ...current, raportFrameUrl: '' });
@@ -725,7 +745,13 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleRemoveBismillah = () => {
+  const handleRemoveBismillah = async () => {
+    const ok = await confirmDialog({
+      title: 'Hapus Kaligrafi Bismillah?',
+      message: 'Apakah Anda yakin ingin menghapus gambar Kaligrafi Bismillah (PNG)?',
+      confirmLabel: 'Ya, Hapus'
+    });
+    if (!ok) return;
     setBismillahImgUrl('');
     const current = storageService.getSettings();
     storageService.saveSettings({ ...current, bismillahImgUrl: '' });
@@ -768,7 +794,13 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleRemoveHeadmasterSignature = () => {
+  const handleRemoveHeadmasterSignature = async () => {
+    const ok = await confirmDialog({
+      title: 'Hapus TTD Kepala Sekolah?',
+      message: 'Apakah Anda yakin ingin menghapus gambar tanda tangan Kepala Sekolah?',
+      confirmLabel: 'Ya, Hapus TTD'
+    });
+    if (!ok) return;
     setHeadmasterSignatureUrl('');
     const current = storageService.getSettings();
     storageService.saveSettings({ ...current, headmasterSignatureUrl: '' });
@@ -811,7 +843,13 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleRemoveTahfizhCoordinatorSignature = () => {
+  const handleRemoveTahfizhCoordinatorSignature = async () => {
+    const ok = await confirmDialog({
+      title: 'Hapus TTD Koordinator Tahfizh?',
+      message: 'Apakah Anda yakin ingin menghapus gambar tanda tangan Koordinator Tahfizh?',
+      confirmLabel: 'Ya, Hapus TTD'
+    });
+    if (!ok) return;
     setTahfizhCoordinatorSignatureUrl('');
     const current = storageService.getSettings();
     storageService.saveSettings({ ...current, tahfizhCoordinatorSignatureUrl: '' });

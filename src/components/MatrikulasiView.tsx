@@ -44,6 +44,7 @@ import { IQRO_JILIDS, MATRIKULASI_DAYS, IQRO_SYLLABUS } from '../data/iqroData';
 import { storageService } from '../services/storageService';
 import { LogoAlAzhar } from './LogoAlAzhar';
 import { AvatarBadge } from './AvatarBadge';
+import { useConfirm } from './ConfirmDialog';
 
 interface MatrikulasiViewProps {
   students: Student[];
@@ -68,6 +69,7 @@ export const MatrikulasiView: React.FC<MatrikulasiViewProps> = ({
   onRefreshData,
   onOpenStudentDetail
 }) => {
+  const confirmDialog = useConfirm();
   // Tabs: 'jadwal' | 'santri' | 'jurnal' | 'laporan' | 'silabus'
   const [activeTab, setActiveTab] = useState<'jadwal' | 'santri' | 'jurnal' | 'laporan' | 'silabus'>('jadwal');
   
@@ -393,11 +395,17 @@ export const MatrikulasiView: React.FC<MatrikulasiViewProps> = ({
     showToast(`Peserta matrikulasi "${name}" berhasil dihapus`);
   };
 
-  const handleDeleteRecord = (id: string) => {
+  const handleDeleteRecord = async (id: string) => {
     const target = matrikulasiRecords.find(r => r.id === id);
     if (target) {
       setDeleteConfirmRecord(target);
     } else {
+      const ok = await confirmDialog({
+        title: 'Yakin Ingin Menghapus Catatan Mutaba\'ah?',
+        message: 'Apakah Anda yakin ingin menghapus catatan sesi mutaba\'ah matrikulasi ini?',
+        confirmLabel: 'Ya, Hapus Catatan'
+      });
+      if (!ok) return;
       storageService.deleteMatrikulasiRecord(id);
       onRefreshData();
       showToast('Catatan sesi mutaba\'ah berhasil dihapus');

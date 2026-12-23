@@ -28,6 +28,7 @@ import {
 import { Student, Teacher, ClassItem, TahfizhViolation, ViolationType, Role } from '../types';
 import { storageService } from '../services/storageService';
 import { AvatarBadge } from './AvatarBadge';
+import { useConfirm } from './ConfirmDialog';
 
 interface ViolationsViewProps {
   students: Student[];
@@ -110,6 +111,7 @@ export const ViolationsView: React.FC<ViolationsViewProps> = ({
   onRefreshData,
   onOpenStudentDetail
 }) => {
+  const confirmDialog = useConfirm();
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<string>('all');
@@ -303,11 +305,17 @@ export const ViolationsView: React.FC<ViolationsViewProps> = ({
     }
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     const target = violations.find(v => v.id === id);
     if (target) {
       setDeleteConfirmViolation(target);
     } else {
+      const ok = await confirmDialog({
+        title: 'Yakin Ingin Menghapus Data Pelanggaran?',
+        message: 'Apakah Anda yakin ingin menghapus catatan pelanggaran ini?',
+        confirmLabel: 'Ya, Hapus Data'
+      });
+      if (!ok) return;
       storageService.deleteViolation(id);
       onRefreshData();
       showToast('Data pelanggaran berhasil dihapus');

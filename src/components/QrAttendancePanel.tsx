@@ -27,6 +27,7 @@ import {
 } from '../types';
 import { storageService } from '../services/storageService';
 import { AvatarBadge } from './AvatarBadge';
+import { useConfirm } from './ConfirmDialog';
 import { CameraAndBarcodeScannerBox } from './CameraAndBarcodeScannerBox';
 import {
   buildBarcodeSvgDataUrl,
@@ -117,6 +118,7 @@ export const QrAttendancePanel: React.FC<QrAttendancePanelProps> = ({
     'qr_cards' | 'qr_scanner' | 'print_cards' | 'attendance_log'
   >(initialActiveMode);
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>('');
+  const confirmDialog = useConfirm();
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'Hadir' | 'Sakit' | 'Izin' | 'Alfa' | 'belum'
   >('all');
@@ -327,7 +329,14 @@ export const QrAttendancePanel: React.FC<QrAttendancePanelProps> = ({
   };
 
   // Delete attendance record for a student on selectedDate
-  const handleRemoveAttendance = (recordId: string, studentName: string) => {
+  const handleRemoveAttendance = async (recordId: string, studentName: string) => {
+    const ok = await confirmDialog({
+      title: 'Yakin Ingin Menghapus Presensi?',
+      message: 'Apakah Anda yakin ingin menghapus / mereset catatan presensi santri ini?',
+      itemName: `${studentName} • ${selectedDate}`,
+      confirmLabel: 'Ya, Hapus Presensi'
+    });
+    if (!ok) return;
     storageService.deleteAttendanceRecord(recordId);
     setAttendanceRecords(storageService.getAttendanceRecords());
     onAttendanceUpdated?.();

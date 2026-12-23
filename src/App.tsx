@@ -219,17 +219,13 @@ export default function App() {
   };
 
   const handleDeleteMemorization = (id: string) => {
-    if (window.confirm('Apakah Anda yakin ingin menghapus data capaian hafalan ini?')) {
-      storageService.deleteMemorizationRecord(id);
-      loadAllData();
-    }
+    storageService.deleteMemorizationRecord(id);
+    loadAllData();
   };
 
   const handleDeleteUmmi = (id: string) => {
-    if (window.confirm('Apakah Anda yakin ingin menghapus data capaian Ummi ini?')) {
-      storageService.deleteUmmiRecord(id);
-      loadAllData();
-    }
+    storageService.deleteUmmiRecord(id);
+    loadAllData();
   };
 
   // Determine accessible students for privacy:

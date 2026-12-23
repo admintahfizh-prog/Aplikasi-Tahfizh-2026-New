@@ -34,6 +34,7 @@ import {
 } from '../data/kaldikProsemData';
 import { storageService } from '../services/storageService';
 import { Role, User, Teacher, HalaqahGroup } from '../types';
+import { useConfirm } from './ConfirmDialog';
 
 interface KaldikSectionProps {
   userRole: Role;
@@ -46,6 +47,7 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
   onOpenQuickView,
   isDirectEdit = false
 }) => {
+  const confirmDialog = useConfirm();
   const canEdit = userRole === 'admin' || userRole === 'guru';
   const [activeCategory, setActiveCategory] = useState<KaldikCategory>('tahfizh');
   const [availableYears, setAvailableYears] = useState<string[]>(() =>
@@ -132,7 +134,16 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
     );
   };
 
-  const handleResetKaldik = () => {
+  const handleResetKaldik = async () => {
+    const ok = await confirmDialog({
+      title: 'Reset Kalender Pendidikan ke Standar?',
+      message: 'Apakah Anda yakin ingin mengembalikan Kalender Pendidikan ini ke data standar awal?',
+      itemName: `${activeCategory === 'reguler' ? 'Kelas Reguler' : 'Kelas Tahfizh'} • TA ${selectedYear}`,
+      note: 'Perubahan khusus yang sudah Anda edit pada tahun ajaran ini akan tertimpa.',
+      confirmLabel: 'Ya, Reset Kaldik',
+      variant: 'warning'
+    });
+    if (!ok) return;
     const fresh = storageService.resetKaldikData(activeCategory, selectedYear);
     setKaldik(fresh);
     showSavedMessage(
@@ -1869,6 +1880,7 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
   isDirectEdit = false,
   selectedSheetIdProp
 }) => {
+  const confirmDialog = useConfirm();
   const canEdit = userRole === 'admin' || userRole === 'guru';
   const [sheets, setSheets] = useState<ProsemSheet[]>(() => storageService.getProsemSheets());
   const [activeSheetId, setActiveSheetId] = useState<string>(
@@ -2006,6 +2018,15 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
   };
 
   const handleResetProsem = async () => {
+    const ok = await confirmDialog({
+      title: 'Reset Seluruh Prosem ke Standar?',
+      message: 'PERINGATAN: Apakah Anda yakin ingin mereset seluruh Program Semester ke 4 data standar?',
+      itemName: `Saat ini terdapat ${sheets.length} lembar Prosem tersimpan`,
+      note: 'Lembar Prosem kustom milik guru/halaqah akan dihapus dari database dan diganti dengan data standar. Jika hanya ingin mengembalikan yang terhapus, gunakan tombol "Pulihkan Prosem".',
+      confirmLabel: 'Ya, Reset ke Standar',
+      variant: 'danger'
+    });
+    if (!ok) return;
     setIsSaving(true);
     try {
       const res = await storageService.resetProsemSheetsAsync();
@@ -2025,7 +2046,50 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
     }
   };
 
+  const handleRestoreDeletedProsem = async () => {
+    setIsSaving(true);
+    try {
+      const res = await storageService.restoreDeletedProsemAsync();
+      setSheets(res.sheets);
+      setHasUnsavedChanges(false);
+      if (!activeSheetId || !res.sheets.some(s => s.id === activeSheetId)) {
+        setActiveSheetId(res.sheets[0]?.id || 'prosem-sem1-jilid1');
+      }
+      if (res.cloudSynced) {
+        if (res.restoredCount > 0) {
+          showSavedMessage(
+            `Berhasil memulihkan ${res.restoredCount} lembar Prosem ke database Firebase.`,
+            'success'
+          );
+        } else {
+          showSavedMessage(
+            `Semua lembar Prosem standar sudah lengkap (${res.sheets.length} lembar) dan penanda hapus di database telah dibersihkan.`,
+            'success'
+          );
+        }
+      } else {
+        showSavedMessage(
+          `Prosem dipulihkan di perangkat lokal (${res.restoredCount} lembar), namun gagal sinkron ke database Firebase (${res.error || 'periksa koneksi/kuota'}).`,
+          'warning'
+        );
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleDeleteSheet = async (sheetId: string) => {
+    const target = sheets.find(s => s.id === sheetId);
+    const ok = await confirmDialog({
+      title: 'Yakin Ingin Menghapus Lembar Prosem?',
+      message: 'Apakah Anda yakin ingin menghapus lembar Program Semester ini dari database?',
+      itemName: target
+        ? `${target.semester} • ${target.jilidLabel} — ${target.halaqahName || 'Halaqah'} (${target.musyrifName || 'Musyrif'})`
+        : 'Lembar Program Semester',
+      note: 'Lembar akan dihapus dari database Firebase (salinan sementara tersedia di tombol "Pulihkan Prosem").',
+      confirmLabel: 'Ya, Hapus Lembar'
+    });
+    if (!ok) return;
     setIsSaving(true);
     try {
       const res = await storageService.deleteProsemSheetAsync(sheetId);
@@ -2040,7 +2104,10 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
         setIsEditing(false);
       }
       if (res.cloudSynced) {
-        showSavedMessage('Lembar Prosem berhasil dihapus dari database Firebase.', 'success');
+        showSavedMessage(
+          'Lembar Prosem berhasil dihapus dari database Firebase (salinan sementara tersedia di Pulihkan Prosem).',
+          'success'
+        );
       } else {
         showSavedMessage(
           `Lembar Prosem dihapus di lokal, namun gagal dihapus dari database Firebase (${res.error || 'periksa koneksi'}).`,
@@ -2072,8 +2139,20 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
     });
   };
 
-  const handleDeleteRow = (rowId: string) => {
+  const handleDeleteRow = async (rowId: string) => {
     if (!activeSheet) return;
+    const row = activeSheet.rows.find(r => r.id === rowId);
+    const label = row
+      ? `Baris #${row.no} (Peraga: ${row.hlmPeraga || '-'}, Buku: ${row.hlmBuku || '-'})`
+      : 'Baris Prosem';
+    const ok = await confirmDialog({
+      title: 'Yakin Ingin Menghapus Baris Prosem?',
+      message: 'Apakah Anda yakin ingin menghapus baris ini dari lembar Program Semester?',
+      itemName: label,
+      note: 'Nomor baris berikutnya akan diurutkan ulang secara otomatis.',
+      confirmLabel: 'Ya, Hapus Baris'
+    });
+    if (!ok) return;
     updateActiveSheet(sheet => {
       const filtered = sheet.rows
         .filter(r => r.id !== rowId)
@@ -2279,14 +2358,27 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
           {canEdit && (
             <>
               {!isEditing ? (
-                <button
-                  type="button"
-                  onClick={() => setIsEditing(true)}
-                  className="px-3.5 py-2 rounded-lg bg-[#1E293B] hover:bg-slate-800 text-white font-semibold text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-                >
-                  <Edit3 className="w-3.5 h-3.5 text-[#D4AF37]" />
-                  <span>Input / Edit Prosem</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditing(true)}
+                    disabled={isSaving}
+                    className="px-3.5 py-2 rounded-lg bg-[#1E293B] hover:bg-slate-800 disabled:opacity-60 text-white font-semibold text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 text-[#D4AF37]" />
+                    <span>Input / Edit Prosem</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRestoreDeletedProsem}
+                    disabled={isSaving}
+                    title="Pulihkan lembar Prosem yang terhapus dari cloud/cadangan lokal atau kembalikan lembar standar yang hilang tanpa menghapus lembar kustom"
+                    className="px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 disabled:opacity-60 text-amber-900 border border-amber-200 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{isSaving ? 'Memulihkan...' : 'Pulihkan Prosem'}</span>
+                  </button>
+                </>
               ) : (
                 <>
                   <button
@@ -2501,38 +2593,16 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
         {canEdit && (
           <div className="flex flex-wrap items-center gap-2">
             {activeSheet && (
-              confirmDeleteSheetId === activeSheet.id ? (
-                <div className="flex items-center gap-1.5 bg-red-50 border border-red-200 px-2.5 py-1 rounded-lg">
-                  <span className="text-[11px] font-bold text-red-700">Hapus lembar ini?</span>
-                  <button
-                    type="button"
-                    disabled={isSaving}
-                    onClick={() => handleDeleteSheet(activeSheet.id)}
-                    className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer"
-                  >
-                    {isSaving ? 'Menghapus...' : 'Ya, Hapus'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isSaving}
-                    onClick={() => setConfirmDeleteSheetId(null)}
-                    className="px-2 py-0.5 rounded bg-white border border-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer"
-                  >
-                    Batal
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={isSaving}
-                  onClick={() => setConfirmDeleteSheetId(activeSheet.id)}
-                  className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-700 border border-red-200 text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
-                  title="Hapus lembar Prosem yang sedang dibuka"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Hapus Lembar</span>
-                </button>
-              )
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => handleDeleteSheet(activeSheet.id)}
+                className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-700 border border-red-200 text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+                title="Hapus lembar Prosem yang sedang dibuka"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Hapus Lembar</span>
+              </button>
             )}
             <button
               type="button"
@@ -2623,11 +2693,11 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
               <button
                 type="button"
                 disabled={isSaving}
-                onClick={handleResetProsem}
-                className="px-3.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-semibold text-xs rounded-lg cursor-pointer flex items-center gap-1"
+                onClick={handleRestoreDeletedProsem}
+                className="px-3.5 py-1.5 bg-amber-50 hover:bg-amber-100 disabled:opacity-60 text-amber-900 border border-amber-200 font-semibold text-xs rounded-lg cursor-pointer flex items-center gap-1"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Pulihkan Standar</span>
+                <span>{isSaving ? 'Memulihkan...' : 'Pulihkan Prosem'}</span>
               </button>
             )}
             {canEdit && (

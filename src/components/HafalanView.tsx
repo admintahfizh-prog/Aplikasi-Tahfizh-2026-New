@@ -29,6 +29,7 @@ import { MemorizationRecord, Student, Teacher, ClassItem, Role, HalaqahGroup, Us
 import { storageService } from '../services/storageService';
 import { SURAH_LIST } from '../data/quranData';
 import { AvatarBadge } from './AvatarBadge';
+import { useConfirm } from './ConfirmDialog';
 import { getGradeFromScore, getGradeBadgeClass } from '../utils/gradeConversion';
 import { HalaqahFilterBar } from './HalaqahFilterBar';
 import { filterStudentsByHalaqah, groupStudentsByHalaqah, resolveCurrentTeacher, DEFAULT_HALAQAH_GROUPS } from '../utils/halaqahHelper';
@@ -66,6 +67,7 @@ export const HafalanView: React.FC<HafalanViewProps> = ({
   onEditRecord,
   onDeleteRecord
 }) => {
+  const confirmDialog = useConfirm();
   // View mode: 'all-classes' (Primary) vs 'log' (Full history) vs 'monthly-recap' (Printable Monthly PDF Recap)
   const [activeTab, setActiveTab] = useState<'all-classes' | 'log' | 'monthly-recap'>('all-classes');
 
@@ -258,11 +260,17 @@ export const HafalanView: React.FC<HafalanViewProps> = ({
     return 0;
   });
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     const target = records.find(r => r.id === id);
     if (target) {
       setDeleteConfirmRecord(target);
     } else {
+      const ok = await confirmDialog({
+        title: 'Yakin Ingin Menghapus Data Hafalan?',
+        message: 'Apakah Anda yakin ingin menghapus data setoran hafalan ini?',
+        confirmLabel: 'Ya, Hapus Data'
+      });
+      if (!ok) return;
       if (onDeleteRecord) {
         onDeleteRecord(id);
       } else {

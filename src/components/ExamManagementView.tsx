@@ -43,6 +43,7 @@ import {
 import { storageService } from '../services/storageService';
 import { UMMI_JILIDS } from '../data/ummiData';
 import { ExamScoringAndCertificate } from './ExamScoringAndCertificate';
+import { useConfirm } from './ConfirmDialog';
 import { LogoAlAzhar } from './LogoAlAzhar';
 import {
   buildDefaultParentLetterNumber,
@@ -179,6 +180,7 @@ export const ExamManagementView: React.FC<ExamManagementViewProps> = ({
   currentUser,
   onRefreshData
 }) => {
+  const confirmDialog = useConfirm();
   const isWali = userRole === 'wali';
   const [category, setCategory] = useState<ExamCategory>(activeExamCategory);
 
@@ -356,7 +358,15 @@ export const ExamManagementView: React.FC<ExamManagementViewProps> = ({
     setPickerStudentId('');
   };
 
-  const handleRemoveParticipantFromForm = (studentId: string) => {
+  const handleRemoveParticipantFromForm = async (studentId: string) => {
+    const target = formParticipants.find(p => p.studentId === studentId);
+    const ok = await confirmDialog({
+      title: 'Hapus Peserta dari Pengajuan?',
+      message: 'Apakah Anda yakin ingin menghapus santri ini dari daftar pengajuan ujian?',
+      itemName: target?.studentName || 'Peserta Ujian',
+      confirmLabel: 'Ya, Hapus'
+    });
+    if (!ok) return;
     setFormParticipants(prev => prev.filter(p => p.studentId !== studentId));
   };
 
@@ -450,7 +460,13 @@ export const ExamManagementView: React.FC<ExamManagementViewProps> = ({
     }
   };
 
-  const handleRemoveLetterHeader = () => {
+  const handleRemoveLetterHeader = async () => {
+    const ok = await confirmDialog({
+      title: 'Hapus Gambar Kop Surat?',
+      message: 'Apakah Anda yakin ingin menghapus gambar Kop Surat (Header) yang terpasang?',
+      confirmLabel: 'Ya, Hapus Gambar'
+    });
+    if (!ok) return;
     setLetterHeaderUrl('');
     const current = storageService.getSettings();
     storageService.saveSettings({ ...current, letterHeaderUrl: '' });
@@ -474,7 +490,13 @@ export const ExamManagementView: React.FC<ExamManagementViewProps> = ({
     }
   };
 
-  const handleRemoveLetterFooter = () => {
+  const handleRemoveLetterFooter = async () => {
+    const ok = await confirmDialog({
+      title: 'Hapus Gambar Footer Surat?',
+      message: 'Apakah Anda yakin ingin menghapus gambar Footer Surat yang terpasang?',
+      confirmLabel: 'Ya, Hapus Gambar'
+    });
+    if (!ok) return;
     setLetterFooterUrl('');
     const current = storageService.getSettings();
     storageService.saveSettings({ ...current, letterFooterUrl: '' });

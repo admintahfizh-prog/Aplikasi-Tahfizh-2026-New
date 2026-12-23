@@ -103,6 +103,7 @@ const STORAGE_KEYS = {
   PROSEM: 'tahfizh_smpia21_prosem_v1',
   PROSEM_PENDING_IDS: 'tahfizh_smpia21_prosem_pending_ids',
   PROSEM_DELETED_IDS: 'tahfizh_smpia21_prosem_deleted_ids',
+  PROSEM_TRASH: 'tahfizh_smpia21_prosem_trash_v1',
   CLOUD_SYNCED: 'tahfizh_smpia21_cloud_synced',
   QUOTA_EXCEEDED: 'tahfizh_smpia21_quota_exceeded',
   QUOTA_EXCEEDED_DATE: 'tahfizh_smpia21_quota_exceeded_date',
@@ -342,6 +343,48 @@ async function syncProsemConfigMeta(deletedIds: string[]): Promise<{ ok: boolean
     },
     false
   );
+}
+
+interface ProsemTrashEntry {
+  sheet: ProsemSheet;
+  deletedAt: string;
+}
+
+function getProsemTrashEntries(): ProsemTrashEntry[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.PROSEM_TRASH);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is ProsemTrashEntry => Boolean(item && item.sheet && item.sheet.id));
+  } catch {
+    return [];
+  }
+}
+
+function saveProsemTrashEntries(entries: ProsemTrashEntry[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.PROSEM_TRASH, JSON.stringify(entries.slice(0, 25)));
+  } catch (e) {
+    console.warn('Error saving Prosem trash backup:', e);
+  }
+}
+
+function addProsemTrashEntry(sheet: ProsemSheet): void {
+  if (!sheet || !sheet.id) return;
+  const idStr = String(sheet.id);
+  const existing = getProsemTrashEntries().filter(entry => String(entry.sheet.id) !== idStr);
+  saveProsemTrashEntries([{ sheet, deletedAt: new Date().toISOString() }, ...existing]);
+}
+
+function removeProsemTrashByIds(ids: string[]): void {
+  if (!ids || ids.length === 0) return;
+  const idSet = new Set(ids.map(String));
+  const existing = getProsemTrashEntries();
+  const filtered = existing.filter(entry => !idSet.has(String(entry.sheet.id)));
+  if (filtered.length !== existing.length) {
+    saveProsemTrashEntries(filtered);
+  }
 }
 
 // Reentrancy guard to prevent recursive generation loops
@@ -3808,12 +3851,19 @@ export const storageService = {
       return { success: false, cloudSynced: false, error: 'ID lembar Prosem tidak valid.' };
     }
 
-    // 1. Mark tombstone locally & clear any pending offline write for this ID
+    // 1. Save local backup before deletion so user can undo/restore if deleted accidentally
+    const currentSheets = this.getProsemSheets();
+    const targetSheet = currentSheets.find(s => String(s.id) === idStr);
+    if (targetSheet) {
+      addProsemTrashEntry(targetSheet);
+    }
+
+    // 2. Mark tombstone locally & clear any pending offline write for this ID
     markDeletedId(idStr);
     const updatedDeletedSet = addProsemDeletedId(idStr);
     removeProsemPendingIds([idStr]);
 
-    const nextSheets = this.getProsemSheets().filter(s => String(s.id) !== idStr);
+    const nextSheets = currentSheets.filter(s => String(s.id) !== idStr);
     setItem(STORAGE_KEYS.PROSEM, nextSheets);
     this.notifyListeners();
 
@@ -3924,6 +3974,178 @@ export const storageService = {
       cloudSynced: false,
       error: colRes.error,
       isQuotaExceeded: colRes.isQuota
+    };
+  },
+  getProsemRecoveryInfo(): {
+    missingStandardCount: number;
+    trashCount: number;
+    tombstoneCount: number;
+    totalRecoverableEstimate: number;
+  } {
+    const currentIds = new Set(this.getProsemSheets().map(s => String(s.id)));
+    const missingStandardCount = INITIAL_PROSEM_SHEETS.filter(s => !currentIds.has(String(s.id))).length;
+    const trashCount = getProsemTrashEntries().filter(entry => !currentIds.has(String(entry.sheet.id))).length;
+    const tombstoneCount = getProsemDeletedIdsSet().size;
+    return {
+      missingStandardCount,
+      trashCount,
+      tombstoneCount,
+      totalRecoverableEstimate: Math.max(missingStandardCount + trashCount, tombstoneCount > 0 ? 1 : 0)
+    };
+  },
+  async restoreDeletedProsemAsync(): Promise<{
+    sheets: ProsemSheet[];
+    restoredCount: number;
+    recoveredFromCloudOrTrashCount: number;
+    restoredStandardCount: number;
+    clearedTombstonesCount: number;
+    cloudSynced: boolean;
+    error?: string;
+    isQuotaExceeded?: boolean;
+  }> {
+    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const currentSheets = this.getProsemSheets();
+    const restoredMap = new Map<string, ProsemSheet>();
+    currentSheets.forEach(s => {
+      if (s && s.id) restoredMap.set(String(s.id), s);
+    });
+
+    const oldProsemDeleted = getProsemDeletedIdsSet();
+    const idsToUnmark = new Set<string>(Array.from(oldProsemDeleted));
+
+    // Candidate maps ordered by priority (Firestore > Legacy config > Local trash > Standard template)
+    const cloudCandidates = new Map<string, ProsemSheet>();
+    const legacyCandidates = new Map<string, ProsemSheet>();
+    const trashCandidates = new Map<string, ProsemSheet>();
+
+    if (!checkQuotaExceeded()) {
+      try {
+        const configSnap = await getDoc(doc(db, 'app_settings', 'prosem_config'));
+        if (configSnap.exists()) {
+          const cfg = configSnap.data() as { deletedIds?: string[]; sheets?: ProsemSheet[] };
+          if (Array.isArray(cfg?.deletedIds)) {
+            cfg.deletedIds.forEach(rawId => {
+              if (rawId) idsToUnmark.add(String(rawId));
+            });
+          }
+          if (Array.isArray(cfg?.sheets)) {
+            cfg.sheets.forEach(ls => {
+              if (!ls || !ls.id) return;
+              const idStr = String(ls.id);
+              legacyCandidates.set(idStr, { ...ls, id: idStr });
+            });
+          }
+        }
+      } catch (err) {
+        console.warn('[Cloud Sync] Prosem restore config check warning:', err);
+      }
+
+      try {
+        const colSnap = await getDocs(collection(db, 'prosem_sheets'));
+        colSnap.forEach(d => {
+          const item = d.data() as ProsemSheet;
+          if (!item) return;
+          const logicalId = String(item.id || d.id);
+          const existing = cloudCandidates.get(logicalId);
+          const ts = item._updatedAt || (item.updatedAt ? Date.parse(item.updatedAt) || 0 : 0);
+          if (!existing || ts >= (existing._updatedAt || 0)) {
+            cloudCandidates.set(logicalId, { ...item, id: logicalId, _updatedAt: ts });
+          }
+        });
+      } catch (err) {
+        console.warn('[Cloud Sync] Prosem restore collection scan warning:', err);
+      }
+    }
+
+    getProsemTrashEntries().forEach(entry => {
+      if (!entry?.sheet?.id) return;
+      const idStr = String(entry.sheet.id);
+      if (!trashCandidates.has(idStr)) {
+        trashCandidates.set(idStr, { ...entry.sheet, id: idStr });
+      }
+    });
+
+    const toRestore: ProsemSheet[] = [];
+    let recoveredFromCloudOrTrashCount = 0;
+    let restoredStandardCount = 0;
+
+    const addIfMissing = (sheet: ProsemSheet, source: 'cloud_or_trash' | 'standard') => {
+      const idStr = String(sheet.id);
+      idsToUnmark.add(idStr);
+      if (restoredMap.has(idStr)) return;
+      const stamped: ProsemSheet = {
+        ...sheet,
+        id: idStr,
+        updatedAt: nowIso,
+        _updatedAt: nowMs
+      };
+      restoredMap.set(idStr, stamped);
+      toRestore.push(stamped);
+      if (source === 'cloud_or_trash') {
+        recoveredFromCloudOrTrashCount += 1;
+      } else {
+        restoredStandardCount += 1;
+      }
+    };
+
+    // Priority 1: Live Firestore docs that may have been hidden by tombstones
+    cloudCandidates.forEach(s => addIfMissing(s, 'cloud_or_trash'));
+    // Priority 2: Legacy array inside app_settings/prosem_config
+    legacyCandidates.forEach(s => addIfMissing(s, 'cloud_or_trash'));
+    // Priority 3: Local soft-backup trash
+    trashCandidates.forEach(s => addIfMissing(s, 'cloud_or_trash'));
+    // Priority 4: Canonical standard templates (non-destructive: only adds missing IDs)
+    const freshDefaults = JSON.parse(JSON.stringify(INITIAL_PROSEM_SHEETS)) as ProsemSheet[];
+    freshDefaults.forEach(s => addIfMissing(s, 'standard'));
+
+    const allUnmarkIds = Array.from(idsToUnmark);
+    unmarkDeletedIds(allUnmarkIds);
+    saveIdSetToStorage(STORAGE_KEYS.PROSEM_DELETED_IDS, new Set());
+    removeProsemTrashByIds(toRestore.map(s => String(s.id)));
+
+    const restoredIds = toRestore.map(s => String(s.id));
+    if (restoredIds.length > 0) {
+      addProsemPendingIds(restoredIds);
+    }
+
+    const nextSheets = Array.from(restoredMap.values());
+    setItem(STORAGE_KEYS.PROSEM, nextSheets);
+    this.notifyListeners();
+
+    let pushError: string | undefined;
+    let isQuota = false;
+    let cloudOk = true;
+
+    if (toRestore.length > 0) {
+      const colRes = await syncCollectionToCloud('prosem_sheets', toRestore, false);
+      if (colRes.ok) {
+        removeProsemPendingIds(restoredIds);
+      } else {
+        cloudOk = false;
+        pushError = colRes.error;
+        isQuota = Boolean(colRes.isQuota);
+      }
+    }
+
+    if (cloudOk) {
+      const metaRes = await syncProsemConfigMeta([]);
+      if (!metaRes.ok) {
+        cloudOk = false;
+        pushError = metaRes.error;
+        isQuota = Boolean(metaRes.isQuota);
+      }
+    }
+
+    return {
+      sheets: nextSheets,
+      restoredCount: toRestore.length,
+      recoveredFromCloudOrTrashCount,
+      restoredStandardCount,
+      clearedTombstonesCount: idsToUnmark.size,
+      cloudSynced: cloudOk,
+      error: pushError,
+      isQuotaExceeded: isQuota
     };
   },
   resetProsemSheets(): ProsemSheet[] {

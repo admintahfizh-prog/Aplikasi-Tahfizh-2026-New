@@ -33,6 +33,7 @@ import {
 import { storageService } from '../services/storageService';
 import { UMMI_JILIDS } from '../data/ummiData';
 import { transliterateStudentNameToArabic } from '../utils/arabicTransliteration';
+import { useConfirm } from './ConfirmDialog';
 import {
   AlAzhar21CircularEmblem,
   DirektoratAlAzharSoloBaruEmblem,
@@ -234,6 +235,7 @@ export const ExamScoringAndCertificate: React.FC<ExamScoringAndCertificateProps>
   onSwitchToCertificateTab,
   onShowToast
 }) => {
+  const confirmDialog = useConfirm();
   const aspects = EXAM_ASPECTS_CONFIG[category];
   const kkm = settings.minScoreKKM || 75;
   const headmasterName = settings.headmasterName || 'Muh Saifuddin, S.Si';
@@ -360,6 +362,12 @@ export const ExamScoringAndCertificate: React.FC<ExamScoringAndCertificateProps>
   };
 
   const handleRemoveSyahadahTemplate = async () => {
+    const ok = await confirmDialog({
+      title: 'Hapus Gambar Template Syahadah?',
+      message: 'Apakah Anda yakin ingin menghapus gambar template Syahadah ini dan kembali ke desain standar?',
+      confirmLabel: 'Ya, Hapus Gambar'
+    });
+    if (!ok) return;
     setSyahadahTemplateUrl(undefined);
     const currentSettings = storageService.getSettings();
     await storageService.saveSettings({

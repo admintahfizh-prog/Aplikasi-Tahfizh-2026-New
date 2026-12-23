@@ -30,6 +30,7 @@ import {
 } from '../data/quranData';
 import { storageService } from '../services/storageService';
 import { AvatarBadge } from './AvatarBadge';
+import { useConfirm } from './ConfirmDialog';
 
 interface PreviousHafalanModalProps {
   isOpen: boolean;
@@ -69,6 +70,7 @@ export const PreviousHafalanModal: React.FC<PreviousHafalanModalProps> = ({
   initialStudentId,
   onSaved
 }) => {
+  const confirmDialog = useConfirm();
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>('');
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
     initialStudentId || students[0]?.id || ''
@@ -379,7 +381,18 @@ export const PreviousHafalanModal: React.FC<PreviousHafalanModalProps> = ({
     );
   };
 
-  const handleDeleteExistingRecord = (recId: string) => {
+  const handleDeleteExistingRecord = async (recId: string) => {
+    const rec = allRecords.find(r => r.id === recId);
+    const label = rec
+      ? `${rec.type} • ${rec.surahName} : ${rec.startAyah}–${rec.endAyah} (${rec.date})`
+      : 'Riwayat setoran hafalan';
+    const ok = await confirmDialog({
+      title: 'Yakin Ingin Menghapus Riwayat Setoran?',
+      message: 'Apakah Anda yakin ingin menghapus data riwayat setoran hafalan ini?',
+      itemName: label,
+      confirmLabel: 'Ya, Hapus Riwayat'
+    });
+    if (!ok) return;
     storageService.deleteMemorizationRecord(recId);
     setAllRecords(storageService.getMemorizationRecords());
     onSaved?.();

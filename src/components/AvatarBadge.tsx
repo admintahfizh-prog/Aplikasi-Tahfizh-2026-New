@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Camera, User as UserIcon, Loader2, Trash2 } from 'lucide-react';
 import { fileToCompressedBase64, getInitials, getStudentAvatar } from '../utils/imageUtils';
+import { useConfirm } from './ConfirmDialog';
 
 interface AvatarBadgeProps {
   name: string;
@@ -28,6 +29,7 @@ export const AvatarBadge: React.FC<AvatarBadgeProps> = ({
   id
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const confirmDialog = useConfirm();
   const [isUploading, setIsUploading] = useState(false);
   const [imageError, setImageError] = useState(false);
 
@@ -151,7 +153,13 @@ export const AvatarBadge: React.FC<AvatarBadgeProps> = ({
               <button
                 type="button"
                 onClick={async () => {
-                  if (window.confirm('Hapus foto profil dan gunakan avatar default?')) {
+                  const ok = await confirmDialog({
+                    title: 'Hapus Foto Profil?',
+                    message: 'Apakah Anda yakin ingin menghapus foto profil ini dan kembali menggunakan avatar default?',
+                    itemName: name,
+                    confirmLabel: 'Ya, Hapus Foto'
+                  });
+                  if (ok) {
                     setImageError(false);
                     await onPhotoRemove();
                   }

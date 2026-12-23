@@ -40,6 +40,7 @@ import {
 import { AppSettings, Role, User, Student, Teacher } from '../types';
 import { storageService } from '../services/storageService';
 import { AvatarBadge } from './AvatarBadge';
+import { useConfirm } from './ConfirmDialog';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -52,6 +53,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   userRole,
   onRefreshData
 }) => {
+  const confirmDialog = useConfirm();
   const [formData, setFormData] = useState<AppSettings>({ ...settings });
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [activeTab, setActiveTab] = useState<'general' | 'users' | 'database'>('database');
@@ -535,12 +537,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     onRefreshData();
   };
 
-  const handleDeleteUser = (id: string, name: string) => {
+  const handleDeleteUser = async (id: string, name: string) => {
     if (id === 'usr-admin') {
-      alert('Akun Administrator Utama tidak boleh dihapus.');
+      setSyncNotice('Akun Administrator Utama tidak boleh dihapus.');
+      setTimeout(() => setSyncNotice(null), 4000);
       return;
     }
-    if (window.confirm(`Hapus akun pengguna "${name}"? Pengguna tidak akan dapat login lagi.`)) {
+    const ok = await confirmDialog({
+      title: 'Yakin Ingin Menghapus Akun Pengguna?',
+      message: 'Pengguna yang dihapus tidak akan dapat login kembali ke aplikasi.',
+      itemName: name,
+      confirmLabel: 'Ya, Hapus Akun'
+    });
+    if (ok) {
       storageService.deleteUser(id);
       setUsersList(storageService.getUsers());
       onRefreshData();
@@ -555,14 +564,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     onRefreshData();
   };
 
-  const handleResetData = () => {
-    if (window.confirm('PERINGATAN: Apakah Anda yakin ingin mereset seluruh data aplikasi ke data contoh awal?')) {
+  const handleResetData = async () => {
+    const ok = await confirmDialog({
+      title: 'Reset Seluruh Data Aplikasi?',
+      message: 'PERINGATAN: Apakah Anda yakin ingin mereset seluruh data aplikasi ke data contoh awal?',
+      note: 'Seluruh data santri, guru, setoran, Ummi, dan pengaturan saat ini akan diganti dengan data awal.',
+      confirmLabel: 'Ya, Reset Semua Data',
+      variant: 'warning'
+    });
+    if (ok) {
       storageService.resetToInitial();
       onRefreshData();
       setUsersList(storageService.getUsers());
       setAllStudents(storageService.getStudents());
       setAllTeachers(storageService.getTeachers());
-      alert('Data berhasil direset ke pengaturan awal.');
+      setCloudStatusMsg({ type: 'success', text: 'Data berhasil direset ke pengaturan awal.' });
     }
   };
 
@@ -725,7 +741,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="button"
                   disabled={isCloudSyncing}
                   onClick={async () => {
-                    if (window.confirm('Unggah dan timpa seluruh data Cloud dari data yang ada di perangkat ini?')) {
+                    const ok = await confirmDialog({
+                      title: 'Timpa Data Cloud dari Perangkat Ini?',
+                      message: 'Apakah Anda yakin ingin mengunggah dan menimpa seluruh data Cloud dengan data yang ada di perangkat ini?',
+                      note: 'Perubahan di perangkat lain yang belum disinkronkan dapat tertimpa.',
+                      confirmLabel: 'Ya, Unggah & Timpa',
+                      variant: 'warning'
+                    });
+                    if (ok) {
                       setIsCloudSyncing(true);
                       setCloudStatusMsg(null);
                       const res = await storageService.uploadAllToCloud();
