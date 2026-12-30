@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { KaldikData, KaldikCategory, ProsemSheet, normalizeAcademicYear } from '../data/kaldikProsemData';
+import { getNormalizedProsemReviewStatus, formatProsemReviewTimestamp } from '../utils/prosemAccess';
 import { storageService } from '../services/storageService';
 
 interface DocumentQuickViewModalProps {
@@ -502,6 +503,22 @@ export const DocumentQuickViewModal: React.FC<DocumentQuickViewModalProps> = ({
               <span className="px-2 py-0.5 rounded bg-purple-900/60 text-purple-200 border border-purple-700">
                 {currentSheet.semester}
               </span>
+              {(() => {
+                const st = getNormalizedProsemReviewStatus(currentSheet);
+                return (
+                  <span
+                    className={`px-2 py-0.5 rounded font-bold border ${
+                      st === 'ACC / Disetujui'
+                        ? 'bg-emerald-900/70 text-emerald-200 border-emerald-600'
+                        : st === 'Perlu Revisi'
+                        ? 'bg-rose-900/70 text-rose-200 border-rose-600'
+                        : 'bg-slate-900/80 text-amber-200 border-amber-500/60'
+                    }`}
+                  >
+                    {st}
+                  </span>
+                );
+              })()}
             </div>
           )}
         </div>
@@ -1317,6 +1334,27 @@ export const DocumentQuickViewModal: React.FC<DocumentQuickViewModalProps> = ({
                   </div>
                 </div>
               </div>
+              {(currentSheet.reviewStatus || currentSheet.reviewNote) && (
+                <div className="mt-3 p-2.5 border border-slate-400 rounded text-[11px] text-slate-800 bg-slate-50/80">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold">
+                      Status ACC Koordinator / Admin:{' '}
+                      <span className="underline">{getNormalizedProsemReviewStatus(currentSheet)}</span>
+                    </span>
+                    {currentSheet.reviewedBy && (
+                      <span className="text-slate-600">
+                        Oleh: {currentSheet.reviewedBy}
+                        {currentSheet.reviewedAt ? ` (${formatProsemReviewTimestamp(currentSheet.reviewedAt)})` : ''}
+                      </span>
+                    )}
+                  </div>
+                  {currentSheet.reviewNote?.trim() && (
+                    <p className="mt-1 text-slate-700">
+                      <strong>Catatan:</strong> {currentSheet.reviewNote}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

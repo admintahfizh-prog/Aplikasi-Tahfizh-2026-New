@@ -45,8 +45,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const [phone, setPhone] = useState(currentUser.phone || '');
   const [title, setTitle] = useState(currentUser.title || '');
   const [avatar, setAvatar] = useState(currentUser.avatar || '');
-  const [password, setPassword] = useState(currentUser.password || '');
-  const [confirmPassword, setConfirmPassword] = useState(currentUser.password || '');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   
@@ -77,8 +77,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       setPhone(currentUser.phone || '');
       setTitle(currentUser.title || '');
       setAvatar(currentUser.avatar || linkedTeacher?.photo || '');
-      setPassword(currentUser.password || '');
-      setConfirmPassword(currentUser.password || '');
+      setPassword('');
+      setConfirmPassword('');
       setValidationError(null);
       setSaveSuccess(false);
       if (linkedStudent) {
@@ -114,13 +114,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     e.preventDefault();
     setValidationError(null);
 
-    if (!password || password.trim().length < 4) {
-      setValidationError('Kata sandi minimal 4 karakter.');
-      return;
-    }
-
-    if (password !== confirmPassword) {
-      setValidationError('Konfirmasi kata sandi tidak cocok. Mohon ketik ulang kata sandi dengan benar.');
+    const trimmedPassword = password.trim();
+    if (trimmedPassword.length > 0) {
+      if (trimmedPassword.length < 4) {
+        setValidationError('Kata sandi baru minimal 4 karakter.');
+        return;
+      }
+      if (trimmedPassword !== confirmPassword.trim()) {
+        setValidationError('Konfirmasi kata sandi tidak cocok. Mohon ketik ulang kata sandi dengan benar.');
+        return;
+      }
+    } else if (confirmPassword.trim().length > 0) {
+      setValidationError('Konfirmasi kata sandi tidak cocok.');
       return;
     }
 
@@ -129,7 +134,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     try {
       const resolvedTeacherId = currentUser.teacherId || linkedTeacher?.id;
 
-      // 1. Update user profile
+      // 1. Update user profile (preserve existing password if left empty)
       const updatedUser: User = {
         ...currentUser,
         name: name.trim(),
@@ -137,7 +142,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         phone: phone.trim(),
         title: title.trim() || (currentUser.role === 'guru' ? 'Guru Tahfizh' : currentUser.title),
         avatar: avatar,
-        password: password.trim(),
+        ...(trimmedPassword ? { password: trimmedPassword } : {}),
         teacherId: resolvedTeacherId
       };
 
@@ -386,14 +391,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             </div>
 
             <div className="sm:col-span-1">
-              <label className="block font-bold text-slate-700 mb-1">Kata Sandi Baru *</label>
+              <label className="block font-bold text-slate-700 mb-1">Kata Sandi Baru (Opsional)</label>
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  required
-                  placeholder="Min. 4 karakter"
+                  placeholder="Kosongkan jika tetap"
+                  autoComplete="new-password"
                   className="w-full p-2.5 pr-10 bg-slate-50 border border-slate-200 rounded-lg font-bold font-mono focus:bg-white focus:ring-2 focus:ring-[#D4AF37] focus:outline-none"
                 />
                 <button
@@ -407,14 +412,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             </div>
 
             <div className="sm:col-span-1">
-              <label className="block font-bold text-slate-700 mb-1">Konfirmasi Kata Sandi *</label>
+              <label className="block font-bold text-slate-700 mb-1">Konfirmasi Kata Sandi</label>
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  required
-                  placeholder="Ketik ulang sandi"
+                  placeholder="Ketik ulang sandi baru"
+                  autoComplete="new-password"
                   className={`w-full p-2.5 pr-10 bg-slate-50 border rounded-lg font-bold font-mono focus:bg-white focus:ring-2 focus:ring-[#D4AF37] focus:outline-none ${
                     confirmPassword && confirmPassword !== password ? 'border-red-400 bg-red-50/50' : 'border-slate-200'
                   }`}

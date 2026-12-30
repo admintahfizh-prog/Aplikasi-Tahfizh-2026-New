@@ -24,6 +24,7 @@ import { Database, AlertTriangle, ExternalLink, RefreshCw, X, ShieldAlert, Spark
 import { useAutoUpdate } from './hooks/useAutoUpdate';
 
 import { storageService } from './services/storageService';
+import { SESSION_IDLE_TIMEOUT_MS } from './utils/security';
 import { 
   Student, 
   Teacher, 
@@ -185,11 +186,30 @@ export default function App() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     storageService.setCurrentUser(null);
     setCurrentUser(null);
     setCurrentView('dashboard');
-  };
+  }, []);
+
+  // Auto-logout after extended inactivity (2 hours, safe for 80-min halaqah sessions)
+  useEffect(() => {
+    if (!currentUser) return;
+    let timerId: number;
+    const resetIdleTimer = () => {
+      window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        handleLogout();
+      }, SESSION_IDLE_TIMEOUT_MS);
+    };
+    const events: Array<keyof WindowEventMap> = ['mousemove', 'keydown', 'touchstart', 'scroll', 'click'];
+    events.forEach((evt) => window.addEventListener(evt, resetIdleTimer, { passive: true }));
+    resetIdleTimer();
+    return () => {
+      window.clearTimeout(timerId);
+      events.forEach((evt) => window.removeEventListener(evt, resetIdleTimer));
+    };
+  }, [currentUser, handleLogout]);
 
   const handleOpenDailyInput = (
     studentId?: string,

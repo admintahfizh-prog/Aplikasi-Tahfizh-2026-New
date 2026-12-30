@@ -220,6 +220,31 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["id", "semester", "jilidLabel", "title"]
+    },
+    "ExamSubmission": {
+      "title": "ExamSubmission",
+      "description": "Ummi / Tahfizh / Munaqosyah exam submission batch",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "category": { "type": "string" },
+        "title": { "type": "string" },
+        "scheduledDate": { "type": "string" },
+        "participants": { "type": "array" }
+      },
+      "required": ["id", "category"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "School portal notification item",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "date": { "type": "string" }
+      },
+      "required": ["id", "title"]
     }
   },
   "firestore": {
@@ -278,6 +303,14 @@
     "/prosem_sheets/{sheetId}": {
       "schema": { "$ref": "#/entities/ProsemSheet" },
       "description": "Collection of Program Semester (Prosem) sheets per halaqah"
+    },
+    "/exam_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/ExamSubmission" },
+      "description": "Collection of exam submissions and scoring batches"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Collection of portal notifications"
     },
     "/app_settings/{settingId}": {
       "schema": { "$ref": "#/entities/AppSettings" },

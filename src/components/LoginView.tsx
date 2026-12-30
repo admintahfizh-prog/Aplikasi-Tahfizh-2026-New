@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Lock, 
   User as UserIcon, 
@@ -12,6 +12,12 @@ import {
 import { UserProfile } from '../types';
 import { storageService } from '../services/storageService';
 import { LogoAlAzhar } from './LogoAlAzhar';
+import {
+  getLoginLockoutStatus,
+  recordLoginFailure,
+  resetLoginFailures,
+  MAX_LOGIN_ATTEMPTS
+} from '../utils/security';
 
 interface LoginViewProps {
   onLogin: (user: UserProfile) => void;
@@ -24,9 +30,31 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [lockoutSeconds, setLockoutSeconds] = useState<number>(() => {
+    const status = getLoginLockoutStatus();
+    return status.isLocked ? status.remainingSeconds : 0;
+  });
+
+  useEffect(() => {
+    if (lockoutSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      const status = getLoginLockoutStatus();
+      setLockoutSeconds(status.isLocked ? status.remainingSeconds : 0);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockoutSeconds]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const lockStatus = getLoginLockoutStatus();
+    if (lockStatus.isLocked) {
+      setLockoutSeconds(lockStatus.remainingSeconds);
+      setErrorMessage(
+        `Terlalu banyak percobaan gagal. Silakan tunggu ${lockStatus.remainingSeconds} detik sebelum mencoba kembali.`
+      );
+      return;
+    }
+
     setErrorMessage(null);
     setIsLoading(true);
 
@@ -35,9 +63,22 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
       setIsLoading(false);
 
       if (result.success && result.user) {
+        resetLoginFailures();
+        setLockoutSeconds(0);
         onLogin(result.user);
       } else {
-        setErrorMessage(result.message || 'Username atau kata sandi tidak valid.');
+        const failure = recordLoginFailure();
+        if (failure.isLocked) {
+          setLockoutSeconds(failure.remainingSeconds);
+          setErrorMessage(
+            `Terlalu banyak percobaan gagal (${MAX_LOGIN_ATTEMPTS}x). Akses login dikunci sementara selama ${failure.remainingSeconds} detik demi keamanan.`
+          );
+        } else {
+          const remaining = Math.max(0, MAX_LOGIN_ATTEMPTS - failure.failedAttempts);
+          setErrorMessage(
+            `${result.message || 'Username atau kata sandi tidak sesuai.'} (Sisa percobaan: ${remaining})`
+          );
+        }
       }
     } catch (err: any) {
       setIsLoading(false);
@@ -146,10 +187,15 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
 
             <button
               type="submit"
-              disabled={isLoading}
-              className="w-full py-3 bg-[#1E293B] hover:bg-slate-800 active:scale-[0.99] text-white font-bold text-xs rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer mt-3 disabled:opacity-70"
+              disabled={isLoading || lockoutSeconds > 0}
+              className="w-full py-3 bg-[#1E293B] hover:bg-slate-800 active:scale-[0.99] text-white font-bold text-xs rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer mt-3 disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              {isLoading ? (
+              {lockoutSeconds > 0 ? (
+                <>
+                  <Lock className="w-4 h-4 text-amber-300" />
+                  <span>Terkunci Sementara ({lockoutSeconds} detik)</span>
+                </>
+              ) : isLoading ? (
                 <span>Memverifikasi akun...</span>
               ) : (
                 <>
@@ -159,6 +205,13 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
               )}
             </button>
           </form>
+
+          <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-500 leading-relaxed flex items-start gap-2">
+            <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+            <p>
+              <strong>Tips Anti-Phishing:</strong> Pastikan Anda membuka tautan resmi sekolah. Jangan pernah membagikan kata sandi kepada pihak lain atau melalui pesan mencurigakan.
+            </p>
+          </div>
 
         </div>
 

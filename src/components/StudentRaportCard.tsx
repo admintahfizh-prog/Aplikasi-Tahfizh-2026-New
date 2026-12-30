@@ -40,6 +40,7 @@ import {
   getStudentUmmiSurahAyah
 } from '../utils/ummiHelper';
 import { useConfirm } from './ConfirmDialog';
+import { escapeHtml } from '../utils/security';
 
 interface StudentRaportCardProps {
   student: Student;
@@ -974,6 +975,11 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
       handleDownloadPdf();
       return;
     }
+    try {
+      printWin.opener = null;
+    } catch {
+      // ignore cross-origin restriction
+    }
 
     const styles = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]'))
       .map(el => el.outerHTML)
@@ -985,7 +991,7 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
       <html lang="id">
         <head>
           <meta charset="utf-8" />
-          <title>Raport Tahfizh - ${student.name}</title>
+          <title>Raport Tahfizh - ${escapeHtml(student.name)}</title>
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           ${styles}
           <style>
@@ -1103,7 +1109,7 @@ export const StudentRaportCard: React.FC<StudentRaportCardProps> = ({
       `*Catatan Guru Pembimbing:* "${teacherNotes}"\n\n` +
       `_Laporan lengkap dapat diunduh di Portal Wali Santri SMPI Al Azhar 21._`
     );
-    window.open(`https://wa.me/${cleanPhone}?text=${msg}`, '_blank');
+    window.open(`https://wa.me/${cleanPhone}?text=${msg}`, '_blank', 'noopener,noreferrer');
   };
 
   // Find next and prev student index within sortedNavStudents

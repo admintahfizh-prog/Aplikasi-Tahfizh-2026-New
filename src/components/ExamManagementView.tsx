@@ -44,6 +44,7 @@ import { storageService } from '../services/storageService';
 import { UMMI_JILIDS } from '../data/ummiData';
 import { ExamScoringAndCertificate } from './ExamScoringAndCertificate';
 import { useConfirm } from './ConfirmDialog';
+import { escapeHtml } from '../utils/security';
 import { LogoAlAzhar } from './LogoAlAzhar';
 import {
   buildDefaultParentLetterNumber,
@@ -676,7 +677,7 @@ export const ExamManagementView: React.FC<ExamManagementViewProps> = ({
       <html lang="id">
         <head>
           <meta charset="utf-8" />
-          <title>${documentTitle}</title>
+          <title>${escapeHtml(documentTitle)}</title>
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           ${styles}
           <style>

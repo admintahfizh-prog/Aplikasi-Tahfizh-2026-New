@@ -1,9 +1,164 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Multi-device school portal rules
+
+    // Validate document ID format (prevents path injection / malformed IDs)
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_.-]+$');
+    }
+
+    // Reject script injection, dangerous URI schemes, and common gambling/judol spam
+    function isCleanText(val) {
+      return !val.matches('(?is).*(<\\s*/?\\s*(script|iframe|object|embed)|javascript:|vbscript:|data:text/html|onerror\\s*=|onload\\s*=|slot\\s*gacor|judol|judi\\s*online|maxwin|scatter\\s*hitam|sbobet|rtp\\s*live|pragmatic\\s*play|bandar\\s*togel|togel\\s*(online|hk|sgp|sdy)).*');
+    }
+
+    function fieldClean(data, field) {
+      return !(field in data)
+        || !(data[field] is string)
+        || (data[field].size() <= 50000 && isCleanText(data[field]));
+    }
+
+    // Baseline document sanity check (caps field count to deter key-flooding payloads)
+    // NOTE: This app currently uses custom username/password accounts stored in Firestore
+    // rather than Firebase Auth, so request.auth is null during normal school usage.
+    // Migrate authentication to Firebase Auth to enforce request.auth and role checks here.
+    function isSafeDoc() {
+      let data = request.resource.data;
+      return data is map
+        && data.keys().size() >= 1
+        && data.keys().size() <= 120
+        && fieldClean(data, 'name')
+        && fieldClean(data, 'title')
+        && fieldClean(data, 'notes')
+        && fieldClean(data, 'details')
+        && fieldClean(data, 'description')
+        && fieldClean(data, 'message')
+        && fieldClean(data, 'content')
+        && fieldClean(data, 'actionTaken')
+        && fieldClean(data, 'reviewNote')
+        && fieldClean(data, 'schoolName');
+    }
+
+    function isValidAppSettingId(settingId) {
+      return settingId in ['config', 'kaldik_config', 'kaldik_by_year_config', 'prosem_config'];
+    }
+
+    // Read-only connectivity check document
+    match /test/connection {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Explicit allowlist of active application collections
+    match /students/{studentId} {
+      allow read: if true;
+      allow create, update: if isValidId(studentId) && isSafeDoc();
+      allow delete: if isValidId(studentId);
+    }
+
+    match /teachers/{teacherId} {
+      allow read: if true;
+      allow create, update: if isValidId(teacherId) && isSafeDoc();
+      allow delete: if isValidId(teacherId);
+    }
+
+    match /classes/{classId} {
+      allow read: if true;
+      allow create, update: if isValidId(classId) && isSafeDoc();
+      allow delete: if isValidId(classId);
+    }
+
+    match /halaqah_groups/{groupId} {
+      allow read: if true;
+      allow create, update: if isValidId(groupId) && isSafeDoc();
+      allow delete: if isValidId(groupId);
+    }
+
+    match /memorization_records/{recordId} {
+      allow read: if true;
+      allow create, update: if isValidId(recordId) && isSafeDoc();
+      allow delete: if isValidId(recordId);
+    }
+
+    match /ummi_records/{recordId} {
+      allow read: if true;
+      allow create, update: if isValidId(recordId) && isSafeDoc();
+      allow delete: if isValidId(recordId);
+    }
+
+    match /attendance_records/{recordId} {
+      allow read: if true;
+      allow create, update: if isValidId(recordId) && isSafeDoc();
+      allow delete: if isValidId(recordId);
+    }
+
+    match /targets/{targetId} {
+      allow read: if true;
+      allow create, update: if isValidId(targetId) && isSafeDoc();
+      allow delete: if isValidId(targetId);
+    }
+
+    match /materials/{materialId} {
+      allow read: if true;
+      allow create, update: if isValidId(materialId) && isSafeDoc();
+      allow delete: if isValidId(materialId);
+    }
+
+    match /violations/{violationId} {
+      allow read: if true;
+      allow create, update: if isValidId(violationId) && isSafeDoc();
+      allow delete: if isValidId(violationId);
+    }
+
+    match /matrikulasi_students/{studentId} {
+      allow read: if true;
+      allow create, update: if isValidId(studentId) && isSafeDoc();
+      allow delete: if isValidId(studentId);
+    }
+
+    match /matrikulasi_records/{recordId} {
+      allow read: if true;
+      allow create, update: if isValidId(recordId) && isSafeDoc();
+      allow delete: if isValidId(recordId);
+    }
+
+    match /prosem_sheets/{sheetId} {
+      allow read: if true;
+      allow create, update: if isValidId(sheetId) && isSafeDoc();
+      allow delete: if isValidId(sheetId);
+    }
+
+    match /exam_submissions/{submissionId} {
+      allow read: if true;
+      allow create, update: if isValidId(submissionId) && isSafeDoc();
+      allow delete: if isValidId(submissionId);
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if true;
+      allow create, update: if isValidId(notificationId) && isSafeDoc();
+      allow delete: if isValidId(notificationId);
+    }
+
+    match /users/{userId} {
+      allow read: if true;
+      allow create, update: if isValidId(userId) && isSafeDoc();
+      allow delete: if isValidId(userId);
+    }
+
+    // Protect app configuration documents (no accidental deletion of config docs)
+    match /app_settings/{settingId} {
+      allow read: if true;
+      allow create, update: if isValidAppSettingId(settingId) && isSafeDoc();
+      allow delete: if false;
+    }
+
+    // Default deny catch-all: block every unknown collection/path
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }

@@ -90,7 +90,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
     const msg = encodeURIComponent(
       `Assalamu'alaikum Warahmatullahi Wabarakatuh Ustadz/Ustadzah ${teacher.name}.\n\nSaya orang tua dari ${student.name} (Kelas ${studentClass?.name}).\nMohon izin berkonsultasi mengenai perkembangan hafalan dan pembelajaran Metode Ummi ananda. Jazaakumullah khairan.`
     );
-    window.open(`https://wa.me/${cleanPhone}?text=${msg}`, '_blank');
+    window.open(`https://wa.me/${cleanPhone}?text=${msg}`, '_blank', 'noopener,noreferrer');
   };
 
   return (

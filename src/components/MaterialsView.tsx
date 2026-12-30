@@ -19,6 +19,7 @@ import { LearningMaterial, Role, User, Teacher, HalaqahGroup } from '../types';
 import { storageService } from '../services/storageService';
 import { UMMI_JILIDS } from '../data/ummiData';
 import { KaldikCategory, normalizeAcademicYear } from '../data/kaldikProsemData';
+import { filterProsemSheetsForUser } from '../utils/prosemAccess';
 import { KaldikSection, ProsemSection } from './KaldikProsemSection';
 import { DocumentQuickViewModal } from './DocumentQuickViewModal';
 
@@ -533,7 +534,14 @@ export const MaterialsView: React.FC<MaterialsViewProps> = ({
           isOpen={showQuickViewModal}
           onClose={() => setShowQuickViewModal(false)}
           kaldikData={storageService.getKaldikData(quickViewKaldikCategory, quickViewKaldikYear)}
-          prosemSheets={storageService.getProsemSheets()}
+          prosemSheets={filterProsemSheetsForUser(
+            storageService.getProsemSheets(),
+            userRole,
+            currentUser,
+            currentTeacher,
+            halaqahGroups,
+            storageService.getSettings()
+          )}
           initialType={quickViewDocType}
           initialSheetId={quickViewSheetId}
           initialKaldikCategory={quickViewKaldikCategory}

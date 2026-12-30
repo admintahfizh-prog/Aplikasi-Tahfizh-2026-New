@@ -19,7 +19,13 @@ import {
   Users,
   UserCheck,
   BookOpen,
-  GraduationCap
+  GraduationCap,
+  CheckSquare,
+  MessageSquare,
+  AlertTriangle,
+  Clock,
+  Lock,
+  Send
 } from 'lucide-react';
 import {
   KaldikData,
@@ -27,6 +33,7 @@ import {
   KaldikCellStyle,
   ProsemSheet,
   ProsemRow,
+  ProsemReviewStatus,
   INITIAL_KALDIK_DATA,
   INITIAL_KALDIK_REGULER_DATA,
   INITIAL_PROSEM_SHEETS,
@@ -35,6 +42,13 @@ import {
 import { storageService } from '../services/storageService';
 import { Role, User, Teacher, HalaqahGroup } from '../types';
 import { useConfirm } from './ConfirmDialog';
+import {
+  isProsemReviewer,
+  getProsemReviewerRoleLabel,
+  filterProsemSheetsForUser,
+  getNormalizedProsemReviewStatus,
+  formatProsemReviewTimestamp
+} from '../utils/prosemAccess';
 
 interface KaldikSectionProps {
   userRole: Role;
@@ -1926,15 +1940,64 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
     return list;
   }, [teachers]);
 
-  // Filters state: halaqah, jilid, musyrif, semester
+  const appSettings = useMemo(() => storageService.getSettings(), [sheets]);
+
+  // Admin & Koordinator Tahfizh can see all teachers' Prosem sheets and give ACC / notes.
+  // Regular Guru can ONLY view and manage their own Prosem sheets.
+  const canReviewAllProsem = useMemo(
+    () => isProsemReviewer(userRole, currentUser, currentTeacher, appSettings),
+    [userRole, currentUser, currentTeacher, appSettings]
+  );
+  const isTeacherOnly = userRole === 'guru' && !canReviewAllProsem;
+
+  const teacherOwnedHalaqahs = useMemo(() => {
+    if (!isTeacherOnly) return allHalaqahs;
+    const tid = currentTeacher?.id || currentUser?.teacherId;
+    const owned = tid ? allHalaqahs.filter(h => h.teacherId === tid) : [];
+    return owned.length > 0 ? owned : allHalaqahs;
+  }, [isTeacherOnly, allHalaqahs, currentTeacher, currentUser]);
+
+  // Role-scoped sheets (strictly hides other teachers' sheets from regular Guru)
+  const visibleSheets = useMemo(
+    () =>
+      filterProsemSheetsForUser(
+        sheets,
+        userRole,
+        currentUser,
+        currentTeacher,
+        allHalaqahs,
+        appSettings
+      ),
+    [sheets, userRole, currentUser, currentTeacher, allHalaqahs, appSettings]
+  );
+
+  // Filters state: halaqah, jilid, musyrif, semester, review status
   const [filterHalaqah, setFilterHalaqah] = useState<string>('all');
   const [filterJilid, setFilterJilid] = useState<string>('all');
   const [filterMusyrif, setFilterMusyrif] = useState<string>('all');
   const [filterSemester, setFilterSemester] = useState<string>('all');
+  const [filterReviewStatus, setFilterReviewStatus] = useState<'all' | ProsemReviewStatus>('all');
 
-  // Filtered sheets according to halaqah, jilid, musyrif, semester
+  // Review status summary counts across visible sheets
+  const reviewCounts = useMemo(() => {
+    const counts = {
+      all: visibleSheets.length,
+      pending: 0,
+      approved: 0,
+      revision: 0
+    };
+    visibleSheets.forEach(s => {
+      const st = getNormalizedProsemReviewStatus(s);
+      if (st === 'ACC / Disetujui') counts.approved++;
+      else if (st === 'Perlu Revisi') counts.revision++;
+      else counts.pending++;
+    });
+    return counts;
+  }, [visibleSheets]);
+
+  // Filtered sheets according to halaqah, jilid, musyrif, semester, and ACC status
   const filteredSheets = useMemo(() => {
-    return sheets.filter(s => {
+    return visibleSheets.filter(s => {
       // Halaqah filter
       if (filterHalaqah !== 'all') {
         const matchesHalaqah =
@@ -1948,8 +2011,8 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
         const cleanFilterJilid = filterJilid.replace(/\s*dewasa/i, '').toLowerCase().trim();
         if (cleanSheetJilid !== cleanFilterJilid) return false;
       }
-      // Musyrif filter
-      if (filterMusyrif !== 'all') {
+      // Musyrif filter (only active for Admin/Koordinator)
+      if (!isTeacherOnly && filterMusyrif !== 'all') {
         const matchesMusyrif =
           s.musyrifId === filterMusyrif ||
           (s.musyrifName && s.musyrifName.toLowerCase().includes(filterMusyrif.toLowerCase()));
@@ -1959,14 +2022,27 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
       if (filterSemester !== 'all') {
         if (s.semester !== filterSemester) return false;
       }
+      // Review / ACC status filter
+      if (filterReviewStatus !== 'all') {
+        if (getNormalizedProsemReviewStatus(s) !== filterReviewStatus) return false;
+      }
       return true;
     });
-  }, [sheets, filterHalaqah, filterJilid, filterMusyrif, filterSemester]);
+  }, [visibleSheets, filterHalaqah, filterJilid, filterMusyrif, filterSemester, filterReviewStatus, isTeacherOnly]);
 
+  // IMPORTANT: Never fall back to sheets[0] so regular teachers never see another teacher's sheet
   const activeSheet = useMemo(
-    () => filteredSheets.find(s => s.id === activeSheetId) || filteredSheets[0] || sheets[0],
-    [filteredSheets, activeSheetId, sheets]
+    () => filteredSheets.find(s => s.id === activeSheetId) || filteredSheets[0] || undefined,
+    [filteredSheets, activeSheetId]
   );
+
+  // ACC / Note draft state synced with active sheet
+  const [reviewNoteDraft, setReviewNoteDraft] = useState<string>('');
+  const [isSubmittingReview, setIsSubmittingReview] = useState<boolean>(false);
+
+  useEffect(() => {
+    setReviewNoteDraft(activeSheet?.reviewNote || '');
+  }, [activeSheet?.id, activeSheet?.reviewNote]);
 
   const [saveBanner, setSaveBanner] = useState<{ text: string; type: 'success' | 'warning' } | null>(null);
   const [showNewSheetModal, setShowNewSheetModal] = useState<boolean>(false);
@@ -1980,10 +2056,10 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
   }>({
     semester: 'Semester I',
     jilidLabel: 'Jilid 1',
-    halaqahId: allHalaqahs[0]?.id || 'hlq-1',
-    halaqahName: allHalaqahs[0]?.name || 'Halaqah 1 (Umar bin Khattab)',
-    musyrifId: allHalaqahs[0]?.teacherId || allTeachers[0]?.id || 't-1',
-    musyrifName: allHalaqahs[0]?.teacherName || allTeachers[0]?.name || 'Ustadz Ahmad Fauzan, Lc.'
+    halaqahId: teacherOwnedHalaqahs[0]?.id || allHalaqahs[0]?.id || 'hlq-1',
+    halaqahName: teacherOwnedHalaqahs[0]?.name || allHalaqahs[0]?.name || 'Halaqah 1 (Umar bin Khattab)',
+    musyrifId: (isTeacherOnly ? currentTeacher?.id : undefined) || teacherOwnedHalaqahs[0]?.teacherId || allTeachers[0]?.id || 't-1',
+    musyrifName: (isTeacherOnly ? currentTeacher?.name || currentUser?.name : undefined) || teacherOwnedHalaqahs[0]?.teacherName || allTeachers[0]?.name || 'Ustadz Ahmad Fauzan, Lc.'
   });
 
   const showSavedMessage = (text: string, type: 'success' | 'warning' = 'success') => {
@@ -1997,10 +2073,73 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
     setSheets(prev => prev.map(s => (s.id === activeSheet.id ? updater(s) : s)));
   };
 
+  const handleSubmitReview = async (status: ProsemReviewStatus) => {
+    if (!activeSheet || !canReviewAllProsem) return;
+    setIsSubmittingReview(true);
+    try {
+      const updatedSheet: ProsemSheet = {
+        ...activeSheet,
+        reviewStatus: status,
+        reviewNote: reviewNoteDraft.trim(),
+        reviewedBy: currentUser?.name || currentTeacher?.name || 'Admin / Koordinator',
+        reviewedByRole: getProsemReviewerRoleLabel(userRole, currentUser),
+        reviewedAt: new Date().toISOString()
+      };
+      const res = await storageService.saveProsemSheetAsync(updatedSheet);
+      setSheets(storageService.getProsemSheets());
+      if (res.cloudSynced) {
+        const msg =
+          status === 'ACC / Disetujui'
+            ? `Prosem berhasil di-ACC / disetujui dan catatan disimpan ke database Firebase.`
+            : status === 'Perlu Revisi'
+            ? `Prosem ditandai Perlu Revisi beserta catatan untuk guru.`
+            : `Catatan Koordinator / Admin berhasil disimpan (status: Menunggu ACC).`;
+        showSavedMessage(msg, 'success');
+      } else {
+        showSavedMessage(
+          `Status ACC tersimpan lokal, namun gagal sinkron ke database (${res.error || 'periksa koneksi'}).`,
+          'warning'
+        );
+      }
+    } finally {
+      setIsSubmittingReview(false);
+    }
+  };
+
+  const handleResubmitForAcc = async () => {
+    if (!activeSheet) return;
+    setIsSubmittingReview(true);
+    try {
+      const updatedSheet: ProsemSheet = {
+        ...activeSheet,
+        reviewStatus: 'Menunggu ACC'
+      };
+      const res = await storageService.saveProsemSheetAsync(updatedSheet);
+      setSheets(storageService.getProsemSheets());
+      if (res.cloudSynced) {
+        showSavedMessage(
+          'Prosem berhasil diajukan ulang untuk ditinjau & di-ACC oleh Koordinator / Admin.',
+          'success'
+        );
+      } else {
+        showSavedMessage(
+          `Status pengajuan tersimpan lokal, namun gagal sinkron ke database (${res.error || 'periksa koneksi'}).`,
+          'warning'
+        );
+      }
+    } finally {
+      setIsSubmittingReview(false);
+    }
+  };
+
   const handleSaveAllSheets = async () => {
     setIsSaving(true);
     try {
-      const res = await storageService.saveProsemSheetsAsync(sheets);
+      // Save only the active sheet when regular guru edits (prevents overwriting other teachers' sheets),
+      // or save all sheets when Admin/Koordinator edits.
+      const res = isTeacherOnly && activeSheet
+        ? await storageService.saveProsemSheetAsync(activeSheet)
+        : await storageService.saveProsemSheetsAsync(sheets);
       setSheets(storageService.getProsemSheets());
       setHasUnsavedChanges(false);
       setIsEditing(false);
@@ -2206,13 +2345,14 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
       signRoleTitle: "Koordinator Al Qur'an",
       signCoordinatorName: '(Muh. Yusrie Alfian, S.Ag)',
       signMusyrifTitle: 'Guru / Musyrif Halaqah',
-      signMusyrifName: `(${newSheetForm.musyrifName || 'Ustadz Pembimbing'})`
+      signMusyrifName: `(${newSheetForm.musyrifName || 'Ustadz Pembimbing'})`,
+      reviewStatus: 'Menunggu ACC'
     };
 
-    const updated = [...sheets, newSheet];
     setIsSaving(true);
     try {
-      const res = await storageService.saveProsemSheetsAsync(updated);
+      // Save single new sheet so we never overwrite concurrent edits by other teachers
+      const res = await storageService.saveProsemSheetAsync(newSheet);
       setSheets(storageService.getProsemSheets());
       setHasUnsavedChanges(false);
       setActiveSheetId(newId);
@@ -2320,12 +2460,33 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
     );
   };
 
-  const isTeacherRole = userRole === 'guru';
   const hasActiveFilters =
     filterHalaqah !== 'all' ||
     filterJilid !== 'all' ||
-    filterMusyrif !== 'all' ||
-    filterSemester !== 'all';
+    (!isTeacherOnly && filterMusyrif !== 'all') ||
+    filterSemester !== 'all' ||
+    filterReviewStatus !== 'all';
+
+  const openCreateSheetModal = () => {
+    const defaultHlq = teacherOwnedHalaqahs[0] || allHalaqahs[0];
+    setNewSheetForm({
+      semester: 'Semester I',
+      jilidLabel: 'Jilid 1',
+      halaqahId: defaultHlq?.id || 'hlq-1',
+      halaqahName: defaultHlq?.name || 'Halaqah',
+      musyrifId:
+        (isTeacherOnly ? currentTeacher?.id || currentUser?.teacherId : undefined) ||
+        defaultHlq?.teacherId ||
+        allTeachers[0]?.id ||
+        't-1',
+      musyrifName:
+        (isTeacherOnly ? currentTeacher?.name || currentUser?.name : undefined) ||
+        defaultHlq?.teacherName ||
+        allTeachers[0]?.name ||
+        'Ustadz Pembimbing'
+    });
+    setShowNewSheetModal(true);
+  };
 
   return (
     <div className="space-y-4">
@@ -2344,7 +2505,7 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {onOpenQuickView && (
+          {onOpenQuickView && activeSheet && (
             <button
               type="button"
               onClick={() => onOpenQuickView(activeSheet?.id)}
@@ -2359,25 +2520,29 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
             <>
               {!isEditing ? (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => setIsEditing(true)}
-                    disabled={isSaving}
-                    className="px-3.5 py-2 rounded-lg bg-[#1E293B] hover:bg-slate-800 disabled:opacity-60 text-white font-semibold text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-                  >
-                    <Edit3 className="w-3.5 h-3.5 text-[#D4AF37]" />
-                    <span>Input / Edit Prosem</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRestoreDeletedProsem}
-                    disabled={isSaving}
-                    title="Pulihkan lembar Prosem yang terhapus dari cloud/cadangan lokal atau kembalikan lembar standar yang hilang tanpa menghapus lembar kustom"
-                    className="px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 disabled:opacity-60 text-amber-900 border border-amber-200 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>{isSaving ? 'Memulihkan...' : 'Pulihkan Prosem'}</span>
-                  </button>
+                  {activeSheet && (
+                    <button
+                      type="button"
+                      onClick={() => setIsEditing(true)}
+                      disabled={isSaving}
+                      className="px-3.5 py-2 rounded-lg bg-[#1E293B] hover:bg-slate-800 disabled:opacity-60 text-white font-semibold text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5 text-[#D4AF37]" />
+                      <span>Input / Edit Prosem</span>
+                    </button>
+                  )}
+                  {canReviewAllProsem && (
+                    <button
+                      type="button"
+                      onClick={handleRestoreDeletedProsem}
+                      disabled={isSaving}
+                      title="Pulihkan lembar Prosem yang terhapus dari cloud/cadangan lokal atau kembalikan lembar standar yang hilang tanpa menghapus lembar kustom"
+                      className="px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 disabled:opacity-60 text-amber-900 border border-amber-200 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>{isSaving ? 'Memulihkan...' : 'Pulihkan Prosem'}</span>
+                    </button>
+                  )}
                 </>
               ) : (
                 <>
@@ -2411,63 +2576,127 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
                   >
                     Selesai / Batal
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleResetProsem}
-                    disabled={isSaving}
-                    className="px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-semibold text-xs flex items-center gap-1 transition cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Reset Standar</span>
-                  </button>
+                  {canReviewAllProsem && (
+                    <button
+                      type="button"
+                      onClick={handleResetProsem}
+                      disabled={isSaving}
+                      className="px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-semibold text-xs flex items-center gap-1 transition cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset Standar</span>
+                    </button>
+                  )}
                 </>
               )}
             </>
           )}
 
-          <button
-            type="button"
-            onClick={handleExportProsemExcel}
-            className="px-3 py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Ekspor Excel</span>
-          </button>
+          {activeSheet && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportProsemExcel}
+                className="px-3 py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Ekspor Excel</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            <span>Cetak Prosem</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Cetak Prosem</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
-      {/* FILTER BAR: HALAQAH, JILID, MUSYRIF, SEMESTER */}
+      {/* ACCESS SCOPE BANNER */}
+      {isTeacherOnly ? (
+        <div className="no-print bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
+          <div className="flex items-center gap-2">
+            <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              <strong>Mode Privasi Guru:</strong> Anda hanya dapat melihat dan mengelola lembar Prosem milik{' '}
+              <strong>{currentTeacher?.name || currentUser?.name || 'Anda sendiri'}</strong>.
+            </span>
+          </div>
+          <span className="text-[11px] font-semibold text-slate-500">
+            Menampilkan {visibleSheets.length} lembar milik Anda
+          </span>
+        </div>
+      ) : (
+        <div className="no-print bg-indigo-50/70 border border-indigo-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-950">
+          <div className="flex items-center gap-2">
+            <UserCheck className="w-4 h-4 text-indigo-700 shrink-0" />
+            <span>
+              <strong>Akses {getProsemReviewerRoleLabel(userRole, currentUser)}:</strong> Anda dapat melihat seluruh Prosem guru serta memberikan <strong>ACC / Perlu Revisi</strong> dan <strong>Catatan</strong>.
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+            <button
+              type="button"
+              onClick={() => setFilterReviewStatus('all')}
+              className={`px-2 py-0.5 rounded-md cursor-pointer transition border ${
+                filterReviewStatus === 'all'
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              Semua ({reviewCounts.all})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterReviewStatus('Menunggu ACC')}
+              className={`px-2 py-0.5 rounded-md cursor-pointer transition border ${
+                filterReviewStatus === 'Menunggu ACC'
+                  ? 'bg-amber-600 text-white border-amber-600'
+                  : 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
+              }`}
+            >
+              Menunggu ACC ({reviewCounts.pending})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterReviewStatus('Perlu Revisi')}
+              className={`px-2 py-0.5 rounded-md cursor-pointer transition border ${
+                filterReviewStatus === 'Perlu Revisi'
+                  ? 'bg-rose-600 text-white border-rose-600'
+                  : 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100'
+              }`}
+            >
+              Perlu Revisi ({reviewCounts.revision})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterReviewStatus('ACC / Disetujui')}
+              className={`px-2 py-0.5 rounded-md cursor-pointer transition border ${
+                filterReviewStatus === 'ACC / Disetujui'
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+              }`}
+            >
+              ACC ({reviewCounts.approved})
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* FILTER BAR: HALAQAH, JILID, MUSYRIF, SEMESTER, STATUS ACC */}
       <div className="no-print bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs space-y-2.5">
         <div className="flex items-center justify-between border-b border-slate-100 pb-2">
           <div className="flex items-center gap-2">
             <Filter className="w-4 h-4 text-[#D4AF37]" />
             <span className="text-xs font-bold text-slate-800">
-              Filter Lembar Prosem (Halaqah, Jilid, Musyrif, Semester)
+              Filter Lembar Prosem (Halaqah, Jilid, {isTeacherOnly ? '' : 'Musyrif, '}Semester, Status ACC)
             </span>
           </div>
           <div className="flex items-center gap-2">
-            {isTeacherRole && currentTeacher && (
-              <button
-                type="button"
-                onClick={() => {
-                  setFilterMusyrif(currentTeacher.id);
-                  setFilterHalaqah('all');
-                }}
-                className="text-[11px] font-bold text-amber-900 bg-amber-100/70 hover:bg-amber-100 border border-amber-300 px-2.5 py-1 rounded-md transition cursor-pointer flex items-center gap-1"
-              >
-                <UserCheck className="w-3 h-3 text-amber-800" />
-                <span>Halaqah Saya ({currentTeacher.name.split(' ')[0]})</span>
-              </button>
-            )}
             {hasActiveFilters && (
               <button
                 type="button"
@@ -2476,6 +2705,7 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
                   setFilterJilid('all');
                   setFilterMusyrif('all');
                   setFilterSemester('all');
+                  setFilterReviewStatus('all');
                 }}
                 className="text-[11px] font-bold text-slate-500 hover:text-slate-800 px-2 py-1 rounded hover:bg-slate-100 transition cursor-pointer"
               >
@@ -2485,7 +2715,7 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+        <div className={`grid grid-cols-1 sm:grid-cols-2 ${isTeacherOnly ? 'lg:grid-cols-4' : 'lg:grid-cols-5'} gap-2.5 text-xs`}>
           {/* 1. Filter Halaqah */}
           <div>
             <label className="block text-[11px] font-bold text-slate-600 mb-1">Halaqah</label>
@@ -2494,8 +2724,8 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
               onChange={e => setFilterHalaqah(e.target.value)}
               className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#D4AF37]"
             >
-              <option value="all">Semua Halaqah</option>
-              {allHalaqahs.map(h => (
+              <option value="all">{isTeacherOnly ? 'Semua Halaqah Saya' : 'Semua Halaqah'}</option>
+              {teacherOwnedHalaqahs.map(h => (
                 <option key={h.id} value={h.id}>
                   {h.name}
                 </option>
@@ -2520,22 +2750,24 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
             </select>
           </div>
 
-          {/* 3. Filter Musyrif */}
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 mb-1">Musyrif / Guru Tahfizh</label>
-            <select
-              value={filterMusyrif}
-              onChange={e => setFilterMusyrif(e.target.value)}
-              className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#D4AF37]"
-            >
-              <option value="all">Semua Musyrif</option>
-              {allTeachers.map(t => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          {/* 3. Filter Musyrif (Only for Admin & Koordinator) */}
+          {!isTeacherOnly && (
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Musyrif / Guru Tahfizh</label>
+              <select
+                value={filterMusyrif}
+                onChange={e => setFilterMusyrif(e.target.value)}
+                className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#D4AF37]"
+              >
+                <option value="all">Semua Musyrif</option>
+                {allTeachers.map(t => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* 4. Filter Semester */}
           <div>
@@ -2550,6 +2782,21 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
               <option value="Semester II">Semester II (Jan - Jun)</option>
             </select>
           </div>
+
+          {/* 5. Filter Status ACC */}
+          <div>
+            <label className="block text-[11px] font-bold text-slate-600 mb-1">Status ACC</label>
+            <select
+              value={filterReviewStatus}
+              onChange={e => setFilterReviewStatus(e.target.value as 'all' | ProsemReviewStatus)}
+              className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#D4AF37]"
+            >
+              <option value="all">Semua Status ACC</option>
+              <option value="Menunggu ACC">Menunggu ACC</option>
+              <option value="ACC / Disetujui">ACC / Disetujui</option>
+              <option value="Perlu Revisi">Perlu Revisi</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -2562,6 +2809,10 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
           </span>
           {filteredSheets.map(s => {
             const isTabActive = activeSheet?.id === s.id;
+            const st = getNormalizedProsemReviewStatus(s);
+            const shortMusyrif = s.musyrifName
+              ? s.musyrifName.replace(/ustadzah|ustadz/gi, '').trim().split(' ')[0]
+              : '';
             return (
               <button
                 key={s.id}
@@ -2579,13 +2830,37 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
                 }`}>
                   {s.halaqahName?.split('(')[0] || 'Halaqah'}
                 </span>
+                {!isTeacherOnly && shortMusyrif && (
+                  <span className={`text-[10px] px-1.5 py-0.2 rounded ${
+                    isTabActive ? 'bg-white/15 text-slate-200' : 'bg-white text-slate-600 border border-slate-200'
+                  }`}>
+                    {shortMusyrif}
+                  </span>
+                )}
+                <span
+                  className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
+                    st === 'ACC / Disetujui'
+                      ? isTabActive
+                        ? 'bg-emerald-500/30 text-emerald-200'
+                        : 'bg-emerald-100 text-emerald-800'
+                      : st === 'Perlu Revisi'
+                      ? isTabActive
+                        ? 'bg-rose-500/30 text-rose-200'
+                        : 'bg-rose-100 text-rose-800'
+                      : isTabActive
+                      ? 'bg-amber-500/25 text-amber-200'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {st === 'ACC / Disetujui' ? 'ACC' : st === 'Perlu Revisi' ? 'Revisi' : 'Menunggu'}
+                </span>
               </button>
             );
           })}
 
           {filteredSheets.length === 0 && (
             <span className="text-xs text-slate-400 italic">
-              Tidak ada lembar Prosem yang sesuai filter.
+              Tidak ada lembar Prosem yang sesuai.
             </span>
           )}
         </div>
@@ -2606,24 +2881,11 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
             )}
             <button
               type="button"
-              onClick={() => {
-                if (allHalaqahs.length > 0) {
-                  const defaultHlq = allHalaqahs[0];
-                  setNewSheetForm({
-                    semester: 'Semester I',
-                    jilidLabel: 'Jilid 1',
-                    halaqahId: defaultHlq.id,
-                    halaqahName: defaultHlq.name,
-                    musyrifId: defaultHlq.teacherId || allTeachers[0]?.id || 't-1',
-                    musyrifName: defaultHlq.teacherName || allTeachers[0]?.name || 'Ustadz Pembimbing'
-                  });
-                }
-                setShowNewSheetModal(true);
-              }}
+              onClick={openCreateSheetModal}
               className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-bold flex items-center gap-1 transition cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>+ Buat Prosem Halaqah Baru</span>
+              <span>{isTeacherOnly ? '+ Buat Prosem Saya' : '+ Buat Prosem Halaqah Baru'}</span>
             </button>
           </div>
         )}
@@ -2665,17 +2927,21 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
         <div className="bg-white p-12 rounded-xl border border-slate-200 text-center space-y-3">
           <Table2 className="w-10 h-10 text-slate-300 mx-auto" />
           <h3 className="font-bold text-slate-800 text-sm">
-            {sheets.length === 0
-              ? 'Belum Ada Lembar Prosem Tersimpan'
+            {visibleSheets.length === 0
+              ? isTeacherOnly
+                ? 'Anda Belum Memiliki Lembar Prosem'
+                : 'Belum Ada Lembar Prosem Tersimpan'
               : 'Tidak Ada Lembar Prosem Sesuai Kriteria Filter'}
           </h3>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
-            {sheets.length === 0
-              ? 'Semua lembar Program Semester telah dihapus. Buat lembar Prosem baru atau pulihkan data standar.'
-              : 'Belum ada Program Semester untuk Halaqah atau Musyrif yang dipilih. Silakan buat lembar Prosem baru untuk halaqah ini atau klik reset filter.'}
+            {visibleSheets.length === 0
+              ? isTeacherOnly
+                ? 'Silakan buat lembar Program Semester (Prosem) untuk halaqah Anda. Setelah dibuat, Admin / Koordinator dapat meninjau dan memberikan ACC atau catatan.'
+                : 'Semua lembar Program Semester telah dihapus. Buat lembar Prosem baru atau pulihkan data standar.'
+              : 'Belum ada Program Semester yang sesuai filter aktif. Silakan reset filter atau buat lembar Prosem baru.'}
           </p>
           <div className="flex flex-wrap justify-center gap-2 pt-1">
-            {sheets.length > 0 && (
+            {visibleSheets.length > 0 && (
               <button
                 type="button"
                 onClick={() => {
@@ -2683,13 +2949,14 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
                   setFilterJilid('all');
                   setFilterMusyrif('all');
                   setFilterSemester('all');
+                  setFilterReviewStatus('all');
                 }}
                 className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-lg cursor-pointer"
               >
                 Reset Filter
               </button>
             )}
-            {canEdit && sheets.length === 0 && (
+            {canReviewAllProsem && visibleSheets.length === 0 && (
               <button
                 type="button"
                 disabled={isSaving}
@@ -2703,16 +2970,134 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
             {canEdit && (
               <button
                 type="button"
-                onClick={() => setShowNewSheetModal(true)}
+                onClick={openCreateSheetModal}
                 className="px-4 py-1.5 bg-[#1E293B] text-white font-bold text-xs rounded-lg cursor-pointer flex items-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5 text-[#D4AF37]" />
-                <span>Buat Prosem untuk Halaqah Ini</span>
+                <span>{isTeacherOnly ? 'Buat Prosem Saya' : 'Buat Prosem untuk Halaqah Ini'}</span>
               </button>
             )}
           </div>
         </div>
       )}
+
+      {/* PANEL ACC & CATATAN ADMIN / KOORDINATOR */}
+      {activeSheet && (() => {
+        const currentStatus = getNormalizedProsemReviewStatus(activeSheet);
+        const statusStyle =
+          currentStatus === 'ACC / Disetujui'
+            ? {
+                wrap: 'bg-emerald-50/80 border-emerald-300',
+                badge: 'bg-emerald-600 text-white',
+                icon: <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />,
+                text: 'text-emerald-950'
+              }
+            : currentStatus === 'Perlu Revisi'
+            ? {
+                wrap: 'bg-rose-50/80 border-rose-300',
+                badge: 'bg-rose-600 text-white',
+                icon: <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />,
+                text: 'text-rose-950'
+              }
+            : {
+                wrap: 'bg-amber-50/80 border-amber-300',
+                badge: 'bg-amber-600 text-white',
+                icon: <Clock className="w-4 h-4 text-amber-700 shrink-0" />,
+                text: 'text-amber-950'
+              };
+        return (
+          <div className={`no-print rounded-xl border p-4 space-y-3 shadow-xs ${statusStyle.wrap}`}>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5">
+                <div className="mt-0.5">{statusStyle.icon}</div>
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`font-extrabold text-xs sm:text-sm ${statusStyle.text}`}>
+                      ACC &amp; Catatan Admin / Koordinator
+                    </span>
+                    <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide ${statusStyle.badge}`}>
+                      {currentStatus}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600">
+                    {activeSheet.reviewedBy
+                      ? `Terakhir ditinjau oleh ${activeSheet.reviewedBy}${activeSheet.reviewedByRole ? ` (${activeSheet.reviewedByRole})` : ''}${activeSheet.reviewedAt ? ` • ${formatProsemReviewTimestamp(activeSheet.reviewedAt)}` : ''}`
+                      : 'Belum ditinjau oleh Koordinator / Admin.'}
+                  </p>
+                </div>
+              </div>
+
+              {isTeacherOnly && currentStatus === 'Perlu Revisi' && (
+                <button
+                  type="button"
+                  disabled={isSubmittingReview}
+                  onClick={handleResubmitForAcc}
+                  className="px-3 py-1.5 rounded-lg bg-[#1E293B] hover:bg-slate-800 disabled:opacity-60 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <Send className="w-3.5 h-3.5 text-[#D4AF37]" />
+                  <span>{isSubmittingReview ? 'Mengirim...' : 'Ajukan Ulang ACC'}</span>
+                </button>
+              )}
+            </div>
+
+            {canReviewAllProsem ? (
+              <div className="space-y-2.5 pt-1 border-t border-slate-900/10">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                    <MessageSquare className="w-3.5 h-3.5 text-slate-600" />
+                    <span>Catatan / Arahan untuk Guru ({activeSheet.musyrifName || 'Musyrif'})</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={reviewNoteDraft}
+                    onChange={e => setReviewNoteDraft(e.target.value)}
+                    placeholder="Tulis catatan ACC, apresiasi, atau poin yang perlu direvisi guru..."
+                    className="w-full p-2.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isSubmittingReview}
+                    onClick={() => handleSubmitReview('ACC / Disetujui')}
+                    className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                  >
+                    <CheckSquare className="w-3.5 h-3.5" />
+                    <span>{isSubmittingReview ? 'Menyimpan...' : 'ACC / Setujui Prosem'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmittingReview}
+                    onClick={() => handleSubmitReview('Perlu Revisi')}
+                    className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    <span>Tandai Perlu Revisi</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmittingReview}
+                    onClick={() => handleSubmitReview('Menunggu ACC')}
+                    className="px-3 py-2 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-60 text-slate-700 border border-slate-300 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>Simpan Catatan (Menunggu ACC)</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="p-3 bg-white/90 rounded-lg border border-slate-200 text-xs text-slate-800">
+                <span className="font-bold text-slate-600 block mb-0.5 text-[11px]">Catatan Koordinator / Admin:</span>
+                <p className="leading-relaxed whitespace-pre-wrap">
+                  {activeSheet.reviewNote?.trim()
+                    ? activeSheet.reviewNote
+                    : 'Belum ada catatan dari Admin / Koordinator.'}
+                </p>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* MAIN PROSEM SHEET (MATCHING UPLOADED IMAGE IMG_2917.jpeg) */}
       {activeSheet && (
@@ -3297,6 +3682,28 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
                 )}
               </div>
             </div>
+            {/* PRINTABLE ACC STATUS & NOTE FOOTER */}
+            {(activeSheet.reviewStatus || activeSheet.reviewNote) && (
+              <div className="mt-3 p-2.5 border border-slate-400 rounded text-[11px] text-slate-800 bg-slate-50/70">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold">
+                    Status ACC Koordinator / Admin:{' '}
+                    <span className="underline">{getNormalizedProsemReviewStatus(activeSheet)}</span>
+                  </span>
+                  {activeSheet.reviewedBy && (
+                    <span className="text-slate-600">
+                      Oleh: {activeSheet.reviewedBy}
+                      {activeSheet.reviewedAt ? ` (${formatProsemReviewTimestamp(activeSheet.reviewedAt)})` : ''}
+                    </span>
+                  )}
+                </div>
+                {activeSheet.reviewNote?.trim() && (
+                  <p className="mt-1 text-slate-700">
+                    <strong>Catatan:</strong> {activeSheet.reviewNote}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -3327,19 +3734,23 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
                   value={newSheetForm.halaqahId}
                   onChange={e => {
                     const selId = e.target.value;
-                    const foundHlq = allHalaqahs.find(h => h.id === selId);
+                    const foundHlq = teacherOwnedHalaqahs.find(h => h.id === selId) || allHalaqahs.find(h => h.id === selId);
                     const teacherOfHlq = allTeachers.find(t => t.id === foundHlq?.teacherId);
                     setNewSheetForm({
                       ...newSheetForm,
                       halaqahId: selId,
                       halaqahName: foundHlq?.name || 'Halaqah',
-                      musyrifId: foundHlq?.teacherId || teacherOfHlq?.id || 't-1',
-                      musyrifName: foundHlq?.teacherName || teacherOfHlq?.name || 'Ustadz Pembimbing'
+                      musyrifId: isTeacherOnly
+                        ? currentTeacher?.id || currentUser?.teacherId || newSheetForm.musyrifId
+                        : foundHlq?.teacherId || teacherOfHlq?.id || 't-1',
+                      musyrifName: isTeacherOnly
+                        ? currentTeacher?.name || currentUser?.name || newSheetForm.musyrifName
+                        : foundHlq?.teacherName || teacherOfHlq?.name || 'Ustadz Pembimbing'
                     });
                   }}
                   className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-xs"
                 >
-                  {allHalaqahs.map(h => (
+                  {teacherOwnedHalaqahs.map(h => (
                     <option key={h.id} value={h.id}>
                       {h.name} {h.teacherName ? `(${h.teacherName})` : ''}
                     </option>
@@ -3352,25 +3763,32 @@ export const ProsemSection: React.FC<ProsemSectionProps> = ({
                 <label className="block font-bold text-slate-700 mb-1">
                   Guru / Musyrif Halaqah *
                 </label>
-                <select
-                  value={newSheetForm.musyrifId}
-                  onChange={e => {
-                    const tId = e.target.value;
-                    const foundT = allTeachers.find(t => t.id === tId);
-                    setNewSheetForm({
-                      ...newSheetForm,
-                      musyrifId: tId,
-                      musyrifName: foundT?.name || newSheetForm.musyrifName
-                    });
-                  }}
-                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-xs"
-                >
-                  {allTeachers.map(t => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
+                {isTeacherOnly ? (
+                  <div className="w-full p-2 bg-slate-100 border border-slate-200 rounded-lg font-semibold text-xs text-slate-700 flex items-center justify-between">
+                    <span>{currentTeacher?.name || currentUser?.name || newSheetForm.musyrifName}</span>
+                    <Lock className="w-3.5 h-3.5 text-slate-400" />
+                  </div>
+                ) : (
+                  <select
+                    value={newSheetForm.musyrifId}
+                    onChange={e => {
+                      const tId = e.target.value;
+                      const foundT = allTeachers.find(t => t.id === tId);
+                      setNewSheetForm({
+                        ...newSheetForm,
+                        musyrifId: tId,
+                        musyrifName: foundT?.name || newSheetForm.musyrifName
+                      });
+                    }}
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-xs"
+                  >
+                    {allTeachers.map(t => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">

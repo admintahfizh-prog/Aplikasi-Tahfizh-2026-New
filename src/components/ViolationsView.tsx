@@ -362,7 +362,7 @@ export const ViolationsView: React.FC<ViolationsViewProps> = ({
       `_Guru Halaqah: ${teacher?.name || 'Ustadz Pengampu'}_`
     );
 
-    window.open(`https://wa.me/${cleanPhone}?text=${message}`, '_blank');
+    window.open(`https://wa.me/${cleanPhone}?text=${message}`, '_blank', 'noopener,noreferrer');
   };
 
   const handleExportCSV = () => {

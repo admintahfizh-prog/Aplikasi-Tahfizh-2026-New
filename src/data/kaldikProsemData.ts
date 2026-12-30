@@ -88,6 +88,8 @@ export interface ProsemRow {
   keterangan: string;
 }
 
+export type ProsemReviewStatus = 'Menunggu ACC' | 'ACC / Disetujui' | 'Perlu Revisi';
+
 export interface ProsemSheet {
   id: string;
   semester: 'Semester I' | 'Semester II';
@@ -112,6 +114,11 @@ export interface ProsemSheet {
   signCoordinatorName: string;
   signMusyrifTitle?: string;
   signMusyrifName?: string;
+  reviewStatus?: ProsemReviewStatus;
+  reviewNote?: string;
+  reviewedBy?: string;
+  reviewedByRole?: string;
+  reviewedAt?: string;
   updatedAt?: string;
   _updatedAt?: number;
 }
@@ -1326,5 +1333,60 @@ export const INITIAL_PROSEM_SHEETS: ProsemSheet[] = [
     signCoordinatorName: '(Muh. Yusrie Alfian, S.Ag)',
     signMusyrifTitle: 'Guru / Musyrifah Halaqah',
     signMusyrifName: '(Ustadzah Siti Aminah, S.Th.I)'
+  },
+  {
+    id: 'prosem-sem2-jilid2-3-2026',
+    semester: 'Semester II',
+    jilidLabel: 'Jilid 3',
+    title: "PROGRAM SEMESTER II PEMBELAJARAN AL QUR'AN METODE UMMI (JILID 2–3)",
+    lembaga: 'SMP ISLAM AL AZHAR 21 SOLO BARU',
+    halaqahId: 'hlq-1',
+    halaqahName: 'Halaqah 1 (Jilid 2–3)',
+    musyrifId: 't-1',
+    musyrifName: 'Ustadz Ahmad Fauzan, Lc.',
+    monthNames: ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni'],
+    headerTatapMuka: {
+      '0_2': 1, '0_3': 2, '0_4': 2, '0_5': 2,
+      '1_1': 2, '1_3': 2, '1_4': 1,
+      '3_2': 2, '3_3': 2, '3_4': 2, '3_5': 2,
+      '4_3': 2, '4_4': 2
+    },
+    headerTatapMukaHighlighted: {
+      '0_2': true, '0_3': true, '0_4': true, '0_5': true,
+      '1_1': true, '1_3': true, '1_4': true,
+      '2_4': true,
+      '3_2': true, '3_3': true, '3_4': true,
+      '4_3': true, '4_4': true
+    },
+    rows: [
+      { id: 'pr-s2-j23-1', no: 1, jilid: '', hlmPeraga: '', hlmBuku: '', targetHafalanSurat: '', drillHafalanSurat: '', tm: '', weekValues: {}, keterangan: '' },
+      { id: 'pr-s2-j23-2', no: 2, jilid: '2', hlmPeraga: '19-20', hlmBuku: '39-40', targetHafalanSurat: "Al-'Adiyat : 1-8", drillHafalanSurat: "Al-'Adiyat : 1-8", tm: 2, weekValues: { '0_2': 1, '0_3': 1 }, keterangan: '' },
+      { id: 'pr-s2-j23-3', no: 3, jilid: '2', hlmPeraga: 'DRILL', hlmBuku: 'DRILL', targetHafalanSurat: "Al-'Adiyat : 9 Az-Zalzalah : 6", drillHafalanSurat: "Al-'Adiyat : 1 Az-Zalzalah : 6", tm: 3, weekValues: { '0_3': 1, '0_4': 2 }, keterangan: '' },
+      { id: 'pr-s2-j23-4', no: 4, jilid: '2', hlmPeraga: 'Kenaikan Jilid', hlmBuku: '', targetHafalanSurat: '', drillHafalanSurat: '', tm: 1, weekValues: { '0_5': 1 }, keterangan: '' },
+      { id: 'pr-s2-j23-5', no: 5, jilid: '3', hlmPeraga: '1', hlmBuku: '1-2', targetHafalanSurat: 'Az-Zalzalah : 7-9', drillHafalanSurat: 'Az-Zalzalah : 1-8', tm: 1, weekValues: { '0_5': 1 }, keterangan: '' },
+      { id: 'pr-s2-j23-6', no: 6, jilid: '3', hlmPeraga: '2-3', hlmBuku: '3-4', targetHafalanSurat: 'Al-Bayyinah : 1-3', drillHafalanSurat: 'Al-Bayyinah : 1-3', tm: 2, weekValues: { '1_1': 2 }, keterangan: '' },
+      { id: 'pr-s2-j23-7', no: 7, jilid: '3', hlmPeraga: '4', hlmBuku: '5-6', targetHafalanSurat: 'Al-Bayyinah : 4-5', drillHafalanSurat: 'Al-Bayyinah : 1-5', tm: 2, weekValues: { '1_3': 2 }, keterangan: '' },
+      { id: 'pr-s2-j23-8', no: 8, jilid: '3', hlmPeraga: '5-6', hlmBuku: '7', targetHafalanSurat: 'Al-Bayyinah : 6', drillHafalanSurat: 'Al-Bayyinah : 1-6', tm: 1, weekValues: { '1_4': 1 }, keterangan: '' },
+      { id: 'pr-s2-j23-9', no: 9, jilid: '3', hlmPeraga: '7', hlmBuku: '8-9', targetHafalanSurat: 'Al-Bayyinah : 7-8', drillHafalanSurat: 'Al-Bayyinah : 1-8', tm: 2, weekValues: { '3_2': 2 }, keterangan: '' },
+      { id: 'pr-s2-j23-10', no: 10, jilid: '3', hlmPeraga: '8-10', hlmBuku: '10-12', targetHafalanSurat: 'Al-Qadr : 1-5', drillHafalanSurat: 'Al-Qadr : 1-5', tm: 2, weekValues: { '3_3': 2 }, keterangan: '' },
+      { id: 'pr-s2-j23-11', no: 11, jilid: '3', hlmPeraga: '11-12', hlmBuku: '13-14', targetHafalanSurat: "Al-'Alaq : 1-10", drillHafalanSurat: "Al-'Alaq : 1-10", tm: 2, weekValues: { '3_4': 2 }, keterangan: '' },
+      { id: 'pr-s2-j23-12', no: 12, jilid: '3', hlmPeraga: '13', hlmBuku: '15', targetHafalanSurat: "Al-'Alaq : 11-19", drillHafalanSurat: "Al-'Alaq : 1-19", tm: 2, weekValues: { '3_5': 2 }, keterangan: '' },
+      { id: 'pr-s2-j23-13', no: 13, jilid: '3', hlmPeraga: '14-15', hlmBuku: '16-17', targetHafalanSurat: 'At-Tin : 1-8', drillHafalanSurat: 'At-Tin : 1-8', tm: 2, weekValues: { '4_3': 2 }, keterangan: '' },
+      { id: 'pr-s2-j23-14', no: 14, jilid: '3', hlmPeraga: '16', hlmBuku: '18-20', targetHafalanSurat: "Drill & Ujian Rubu'", drillHafalanSurat: "Drill & Ujian Rubu'", tm: 2, weekValues: { '4_4': 2 }, keterangan: '' },
+      { id: 'pr-s2-j23-15', no: 15, jilid: '', hlmPeraga: '', hlmBuku: '', targetHafalanSurat: '', drillHafalanSurat: '', tm: '', weekValues: {}, keterangan: '' },
+      { id: 'pr-s2-j23-16', no: 16, jilid: '', hlmPeraga: '', hlmBuku: '', targetHafalanSurat: '', drillHafalanSurat: '', tm: '', weekValues: {}, keterangan: '' },
+      { id: 'pr-s2-j23-17', no: 17, jilid: '', hlmPeraga: '', hlmBuku: '', targetHafalanSurat: '', drillHafalanSurat: '', tm: '', weekValues: {}, keterangan: '' },
+      { id: 'pr-s2-j23-18', no: 18, jilid: '', hlmPeraga: '', hlmBuku: '', targetHafalanSurat: '', drillHafalanSurat: '', tm: '', weekValues: {}, keterangan: '' },
+      { id: 'pr-s2-j23-19', no: 19, jilid: '', hlmPeraga: '', hlmBuku: '', targetHafalanSurat: '', drillHafalanSurat: '', tm: '', weekValues: {}, keterangan: '' }
+    ],
+    ujianKenaikanJilidTM: 1,
+    ujianKenaikanJilidWeeks: {},
+    ujianKenaikanJilidKeterangan: '',
+    totalPertemuanOverride: 24,
+    signPlaceDate: 'Sukoharjo, 05 Januari 2027',
+    signRoleTitle: "Koordinator Al Qur'an",
+    signCoordinatorName: '(Muh. Yusrie Alfian, S.Ag)',
+    signMusyrifTitle: 'Guru / Musyrif Halaqah',
+    signMusyrifName: '(Ustadz Ahmad Fauzan, Lc.)'
   }
 ];

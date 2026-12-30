@@ -865,6 +865,52 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </p>
             </div>
           </div>
+
+          {/* Security Status & Anti-Phishing Tips */}
+          <div className="bg-white p-5 rounded-2xl border border-emerald-200/80 shadow-xs space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 bg-emerald-50 text-emerald-700 rounded-xl border border-emerald-200 shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-bold text-slate-900 text-sm sm:text-base">
+                  Status Pengamanan Aplikasi & Tips Anti-Phishing
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Perlindungan berlapis aktif untuk menjaga data santri, nilai hafalan, dan akun sekolah dari penyusupan skrip berbahaya, spam judi online, maupun upaya phishing.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                <p className="font-bold text-slate-800 flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-emerald-600" />
+                  Proteksi Aktif di Aplikasi
+                </p>
+                <ul className="space-y-1 text-slate-600 leading-relaxed list-disc list-inside">
+                  <li>Penyaringan otomatis terhadap skrip berbahaya, tautan palsu, dan teks spam judi online sebelum masuk ke database.</li>
+                  <li>Penguncian sementara 60 detik setelah 5 kali salah kata sandi untuk mencegah tebak sandi otomatis.</li>
+                  <li>Penghapusan kata sandi lintas-akun & penyimpanan sesi tanpa kata sandi mentah di browser.</li>
+                  <li>Keluar otomatis setelah 2 jam tidak aktif & firewall daftar koleksi resmi di Cloud Firestore.</li>
+                  <li>Pencegahan pengindeksan mesin pencari (anti-spam SEO) dan proteksi tautan eksternal.</li>
+                </ul>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-1.5">
+                <p className="font-bold text-amber-950 flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-amber-700" />
+                  Panduan Keamanan Admin & Guru
+                </p>
+                <ul className="space-y-1 text-amber-950/85 leading-relaxed list-disc list-inside">
+                  <li>Pastikan selalu mengakses aplikasi melalui alamat resmi sekolah (HTTPS).</li>
+                  <li>Gunakan kata sandi kuat dan berbeda untuk setiap akun Admin dan Guru (minimal 8 karakter kombinasi huruf & angka).</li>
+                  <li>Jangan klik tautan login yang dikirim lewat pesan pribadi atau grup tidak resmi.</li>
+                  <li>Lakukan ekspor backup berkala dari menu Pengaturan dan simpan di penyimpanan resmi sekolah.</li>
+                </ul>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

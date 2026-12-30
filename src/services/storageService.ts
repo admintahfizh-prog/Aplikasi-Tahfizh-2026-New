@@ -44,6 +44,12 @@ import {
 } from '../utils/ummiHelper';
 import { TermName } from '../types';
 import { getStudentStandardTermTarget, evaluateHafalanTerm, evaluateUmmiTerm } from '../data/targetTermData';
+import {
+  findBlockedContentInObject,
+  stripPasswordFromUser,
+  constantTimeEqual,
+  isValidFirestoreDocId
+} from '../utils/security';
 import { 
   KaldikData, 
   KaldikCategory,
@@ -104,6 +110,7 @@ const STORAGE_KEYS = {
   PROSEM_PENDING_IDS: 'tahfizh_smpia21_prosem_pending_ids',
   PROSEM_DELETED_IDS: 'tahfizh_smpia21_prosem_deleted_ids',
   PROSEM_TRASH: 'tahfizh_smpia21_prosem_trash_v1',
+  PROSEM_SEED_SEM2_J23: 'tahfizh_smpia21_prosem_seed_sem2_j23_v1',
   CLOUD_SYNCED: 'tahfizh_smpia21_cloud_synced',
   QUOTA_EXCEEDED: 'tahfizh_smpia21_quota_exceeded',
   QUOTA_EXCEEDED_DATE: 'tahfizh_smpia21_quota_exceeded_date',
@@ -446,8 +453,16 @@ async function syncCollectionToCloud(collectionName: string, items: any[], merge
       const batch = writeBatch(db);
       for (const item of chunk) {
         if (!item || !item.id) continue;
-        const ref = doc(db, collectionName, String(item.id));
+        const docId = String(item.id);
+        if (!isValidFirestoreDocId(docId)) {
+          return { ok: false, error: 'ID dokumen tidak valid dan ditolak oleh sistem keamanan.' };
+        }
         const sanitized = JSON.parse(JSON.stringify(item));
+        const securityError = findBlockedContentInObject(sanitized, collectionName);
+        if (securityError) {
+          return { ok: false, error: securityError };
+        }
+        const ref = doc(db, collectionName, docId);
         if (merge) {
           batch.set(ref, sanitized, { merge: true });
         } else {
@@ -475,8 +490,16 @@ async function syncDocToCloud(collectionName: string, id: string, data: any, mer
     if (checkQuotaExceeded()) {
       return { ok: false, isQuota: true, error: 'Batas kuota harian Firebase Firestore tercapai.' };
     }
-    const ref = doc(db, collectionName, String(id));
+    const docId = String(id);
+    if (!isValidFirestoreDocId(docId)) {
+      return { ok: false, error: 'ID dokumen tidak valid dan ditolak oleh sistem keamanan.' };
+    }
     const sanitized = JSON.parse(JSON.stringify(data));
+    const securityError = findBlockedContentInObject(sanitized, collectionName);
+    if (securityError) {
+      return { ok: false, error: securityError };
+    }
+    const ref = doc(db, collectionName, docId);
     if (merge) {
       await withWriteTimeout(setDoc(ref, sanitized, { merge: true }), 8000);
     } else {
@@ -501,7 +524,11 @@ async function deleteDocFromCloud(collectionName: string, id: string): Promise<{
     if (checkQuotaExceeded()) {
       return { ok: false, isQuota: true, error: 'Batas kuota harian Firebase Firestore tercapai.' };
     }
-    const ref = doc(db, collectionName, String(id));
+    const docId = String(id);
+    if (!isValidFirestoreDocId(docId)) {
+      return { ok: false, error: 'ID dokumen tidak valid.' };
+    }
+    const ref = doc(db, collectionName, docId);
     await withWriteTimeout(deleteDoc(ref), 8000);
     console.log(`[Cloud Sync] Deleted doc '${collectionName}/${id}'`);
     return { ok: true };
@@ -1469,6 +1496,32 @@ export const storageService = {
           });
         }
 
+        // One-time safe seed for Semester II Jilid 2-3 Prosem sheet (only if not deleted and never seeded before)
+        const sem2J23Id = 'prosem-sem2-jilid2-3-2026';
+        const alreadySeededSem2J23 = localStorage.getItem(STORAGE_KEYS.PROSEM_SEED_SEM2_J23) === 'true';
+        if (!alreadySeededSem2J23) {
+          if (
+            !cloudProsemMap.has(sem2J23Id) &&
+            !prosemDeletedSet.has(sem2J23Id) &&
+            !deletedSet.has(sem2J23Id)
+          ) {
+            const template = INITIAL_PROSEM_SHEETS.find(s => s.id === sem2J23Id);
+            if (template) {
+              const nowIsoSeed = new Date().toISOString();
+              const nowMsSeed = Date.now();
+              const seededSheet: ProsemSheet = {
+                ...(JSON.parse(JSON.stringify(template)) as ProsemSheet),
+                updatedAt: nowIsoSeed,
+                _updatedAt: nowMsSeed
+              };
+              cloudProsemMap.set(sem2J23Id, seededSheet);
+              sheetsToPushMap.set(sem2J23Id, seededSheet);
+              addProsemPendingIds([sem2J23Id]);
+            }
+          }
+          localStorage.setItem(STORAGE_KEYS.PROSEM_SEED_SEM2_J23, 'true');
+        }
+
         const mergedProsem = Array.from(cloudProsemMap.values());
         setItem(STORAGE_KEYS.PROSEM, mergedProsem);
 
@@ -1618,19 +1671,23 @@ export const storageService = {
         (user.id === `usr-t-${t.id}`)
       );
       if (teacher && (user.name !== teacher.name || user.teacherId !== teacher.id || (teacher.photo && user.avatar !== teacher.photo))) {
-        const synced: User = {
+        const synced: User = stripPasswordFromUser({
           ...user,
           name: teacher.name,
           teacherId: teacher.id,
           avatar: user.avatar || teacher.photo || '',
           email: user.email || teacher.email,
           phone: user.phone || teacher.phone
-        };
+        });
         setItem(STORAGE_KEYS.CURRENT_USER, synced);
         return synced;
       }
     }
-    return user;
+    const sanitizedSession = stripPasswordFromUser(user);
+    if ('password' in user) {
+      setItem(STORAGE_KEYS.CURRENT_USER, sanitizedSession);
+    }
+    return sanitizedSession;
   },
   setCurrentUser(user: User | null): void {
     if (user === null) {
@@ -1640,7 +1697,7 @@ export const storageService = {
         console.error(e);
       }
     } else {
-      setItem(STORAGE_KEYS.CURRENT_USER, user);
+      setItem(STORAGE_KEYS.CURRENT_USER, stripPasswordFromUser(user));
     }
   },
   getUsers(): User[] {
@@ -1694,13 +1751,22 @@ export const storageService = {
   saveUser(user: User): void {
     const list = this.getUsers();
     const idx = list.findIndex(u => u.id === user.id);
+    const mergedUser: User = {
+      ...user,
+      password:
+        user.password && user.password.trim()
+          ? user.password
+          : idx >= 0
+          ? list[idx].password
+          : user.password
+    };
     if (idx >= 0) {
-      list[idx] = user;
+      list[idx] = mergedUser;
     } else {
-      list.push(user);
+      list.push(mergedUser);
     }
     setItem(STORAGE_KEYS.USERS, list);
-    syncDocToCloud('users', user.id, user);
+    syncDocToCloud('users', mergedUser.id, mergedUser);
 
     // If teacher account, keep Teacher model & Halaqah groups completely in sync
     if (user.role === 'guru' && user.teacherId) {
@@ -1872,30 +1938,24 @@ export const storageService = {
     }
 
     if (!user) {
-      return { 
-        success: false, 
-        message: 'Akun dengan username / NIS / email tersebut tidak ditemukan dalam sistem.' 
+      return {
+        success: false,
+        message: 'Username atau kata sandi tidak sesuai. Silakan periksa kembali atau hubungi Admin.'
       };
     }
 
-    // Default fallback passwords for demo accounts if password not set
+    // Compare strictly against this account's own password (or role default if unset)
     const expectedPass = user.password || (
       user.role === 'admin' ? 'admin21' : user.role === 'guru' ? 'guru21' : 'santri21'
     );
 
-    // Accept exact password or admin master override or fallback
-    if (
-      user.password === cleanPass || 
-      expectedPass === cleanPass || 
-      cleanPass === 'admin21' || 
-      cleanPass === 'smpia21'
-    ) {
-      return { success: true, user };
+    if (constantTimeEqual(expectedPass, cleanPass)) {
+      return { success: true, user: stripPasswordFromUser(user) };
     }
 
-    return { 
-      success: false, 
-      message: 'Kata sandi tidak sesuai. Silakan periksa kembali atau hubungi Admin untuk reset kata sandi.' 
+    return {
+      success: false,
+      message: 'Username atau kata sandi tidak sesuai. Silakan periksa kembali atau hubungi Admin.'
     };
   },
 
