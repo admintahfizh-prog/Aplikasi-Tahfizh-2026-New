@@ -25,7 +25,9 @@ import {
   AlertTriangle,
   Clock,
   Lock,
-  Send
+  Send,
+  Hash,
+  Calculator
 } from 'lucide-react';
 import {
   KaldikData,
@@ -49,6 +51,12 @@ import {
   getNormalizedProsemReviewStatus,
   formatProsemReviewTimestamp
 } from '../utils/prosemAccess';
+import {
+  isEffectiveDayCell,
+  getNextEffectiveNumber,
+  recalculateKaldikEffective,
+  computeSemesterEffectiveTotals
+} from '../utils/kaldikCalc';
 
 interface KaldikSectionProps {
   userRole: Role;
@@ -74,7 +82,7 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
   const [newYearInput, setNewYearInput] = useState<string>('2029/2030');
 
   const [kaldik, setKaldik] = useState<KaldikData>(() =>
-    storageService.getKaldikData('tahfizh', selectedYear)
+    recalculateKaldikEffective(storageService.getKaldikData('tahfizh', selectedYear))
   );
   const [isEditing, setIsEditing] = useState<boolean>(isDirectEdit);
 
@@ -88,7 +96,7 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
     const unsubscribe = storageService.onSyncChange(() => {
       if (!isEditing) {
         setAvailableYears(storageService.getAvailableKaldikYears());
-        setKaldik(storageService.getKaldikData(activeCategory, selectedYear));
+        setKaldik(recalculateKaldikEffective(storageService.getKaldikData(activeCategory, selectedYear)));
       }
     });
     return () => {
@@ -100,7 +108,7 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
 
   const handleSwitchCategory = (cat: KaldikCategory) => {
     setActiveCategory(cat);
-    const data = storageService.getKaldikData(cat, selectedYear);
+    const data = recalculateKaldikEffective(storageService.getKaldikData(cat, selectedYear));
     setKaldik(data);
     setBatchMonthId(data.months[0]?.id || (cat === 'reguler' ? 'reg-m-juli' : 'm-juli'));
     setIsEditing(false);
@@ -109,7 +117,7 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
   const handleSwitchAcademicYear = (year: string) => {
     const norm = normalizeAcademicYear(year);
     setSelectedYear(norm);
-    const data = storageService.getKaldikData(activeCategory, norm);
+    const data = recalculateKaldikEffective(storageService.getKaldikData(activeCategory, norm));
     setKaldik(data);
     setBatchMonthId(data.months[0]?.id || (activeCategory === 'reguler' ? 'reg-m-juli' : 'm-juli'));
     setIsEditing(false);
@@ -126,7 +134,7 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
   };
 
   // Selected brush / quick input tool for Kaldik cells
-  const [activeBrushStyle, setActiveBrushStyle] = useState<KaldikCellStyle | 'keep'>('keep');
+  const [activeBrushStyle, setActiveBrushStyle] = useState<KaldikCellStyle | 'keep' | 'auto_active'>('auto_active');
   const [batchMonthId, setBatchMonthId] = useState<string>(kaldik.months[0]?.id || 'm-juli');
   const [batchStartDay, setBatchStartDay] = useState<number>(1);
   const [batchEndDay, setBatchEndDay] = useState<number>(5);
@@ -140,11 +148,13 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
   };
 
   const handleSaveKaldik = () => {
-    storageService.saveKaldikData(kaldik, activeCategory, selectedYear);
+    const synced = recalculateKaldikEffective(kaldik);
+    setKaldik(synced);
+    storageService.saveKaldikData(synced, activeCategory, selectedYear);
     setAvailableYears(storageService.getAvailableKaldikYears());
     setIsEditing(false);
     showSavedMessage(
-      `Kalender Pendidikan (${activeCategory === 'reguler' ? 'Kelas Reguler' : 'Kelas Tahfizh'} • TA ${selectedYear}) berhasil disimpan.`
+      `Kalender Pendidikan (${activeCategory === 'reguler' ? 'Kelas Reguler' : 'Kelas Tahfizh'} • TA ${selectedYear}) berhasil disimpan dengan total hari efektif otomatis.`
     );
   };
 
@@ -158,85 +168,161 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
       variant: 'warning'
     });
     if (!ok) return;
-    const fresh = storageService.resetKaldikData(activeCategory, selectedYear);
+    const fresh = recalculateKaldikEffective(storageService.resetKaldikData(activeCategory, selectedYear));
     setKaldik(fresh);
     showSavedMessage(
       `Kalender Pendidikan (${activeCategory === 'reguler' ? 'Kelas Reguler' : 'Kelas Tahfizh'} • TA ${selectedYear}) dikembalikan ke data standar.`
     );
   };
 
-  const handleCellTextChange = (monthId: string, day: number, newText: string) => {
-    setKaldik(prev => ({
-      ...prev,
-      months: prev.months.map(m => {
-        if (m.id !== monthId) return m;
-        const currentCell = m.days[day] || { text: '', style: 'normal' };
-        const nextStyle = activeBrushStyle === 'keep' ? currentCell.style : activeBrushStyle;
-        return {
-          ...m,
-          days: {
-            ...m.days,
-            [day]: {
-              text: newText,
-              style: nextStyle
+  const nextSem1Num = useMemo(() => getNextEffectiveNumber(kaldik.months, 1), [kaldik.months]);
+  const nextSem2Num = useMemo(() => getNextEffectiveNumber(kaldik.months, 2), [kaldik.months]);
+
+  const handleAutoToggleActiveDay = (monthId: string, monthIdx: number, day: number) => {
+    if (!canEdit || !isEditing) return;
+    const semester: 1 | 2 = monthIdx < 6 ? 1 : 2;
+    setKaldik(prev => {
+      const targetMonth = prev.months.find(m => m.id === monthId);
+      if (!targetMonth) return prev;
+      const currentCell = targetMonth.days[day] || { text: '', style: 'normal' };
+      const currentStyle = currentCell.style || 'normal';
+      if (currentStyle === 'invalid_black' || currentStyle === 'sunday_red') {
+        return prev;
+      }
+
+      const alreadyActive = isEffectiveDayCell(currentCell);
+      const tempNum = alreadyActive ? '' : String(getNextEffectiveNumber(prev.months, semester));
+
+      const updated: KaldikData = {
+        ...prev,
+        months: prev.months.map(m => {
+          if (m.id !== monthId) return m;
+          return {
+            ...m,
+            days: {
+              ...m.days,
+              [day]: {
+                text: tempNum,
+                style: 'normal'
+              }
             }
-          }
-        };
-      })
-    }));
+          };
+        })
+      };
+
+      return recalculateKaldikEffective(updated, { renumber: true });
+    });
+  };
+
+  const handleRenumberAllSemesters = () => {
+    setKaldik(prev => {
+      const synced = recalculateKaldikEffective(prev, { renumber: true });
+      const s1 = getNextEffectiveNumber(synced.months, 1) - 1;
+      const s2 = getNextEffectiveNumber(synced.months, 2) - 1;
+      showSavedMessage(
+        `Urutan hari aktif diperbarui otomatis: Semester 1 (1–${s1}) • Semester 2 (1–${s2}). Jangan lupa klik Simpan.`
+      );
+      return synced;
+    });
+  };
+
+  const handleRecalculateEffectiveOnly = () => {
+    setKaldik(prev => {
+      const synced = recalculateKaldikEffective(prev);
+      const s1Total = computeSemesterEffectiveTotals(synced.semester1Effective).totalDays;
+      const s2Total = computeSemesterEffectiveTotals(synced.semester2Effective).totalDays;
+      showSavedMessage(
+        `Total hari efektif dihitung ulang: Semester 1 = ${s1Total} hari • Semester 2 = ${s2Total} hari.`
+      );
+      return synced;
+    });
+  };
+
+  const handleCellTextChange = (monthId: string, day: number, newText: string) => {
+    setKaldik(prev => {
+      const updated: KaldikData = {
+        ...prev,
+        months: prev.months.map(m => {
+          if (m.id !== monthId) return m;
+          const currentCell = m.days[day] || { text: '', style: 'normal' };
+          const nextStyle: KaldikCellStyle =
+            activeBrushStyle === 'keep' || activeBrushStyle === 'auto_active'
+              ? currentCell.style || 'normal'
+              : activeBrushStyle;
+          return {
+            ...m,
+            days: {
+              ...m.days,
+              [day]: {
+                text: newText,
+                style: nextStyle
+              }
+            }
+          };
+        })
+      };
+      return recalculateKaldikEffective(updated);
+    });
   };
 
   const handleCellStyleCycle = (monthId: string, day: number) => {
     if (!canEdit || !isEditing) return;
     const order: KaldikCellStyle[] = ['normal', 'sunday_red', 'holiday_text_red', 'invalid_black'];
-    setKaldik(prev => ({
-      ...prev,
-      months: prev.months.map(m => {
-        if (m.id !== monthId) return m;
-        const currentCell = m.days[day] || { text: '', style: 'normal' };
-        const nextStyle =
-          activeBrushStyle !== 'keep'
-            ? activeBrushStyle
-            : order[(order.indexOf(currentCell.style || 'normal') + 1) % order.length];
-        return {
-          ...m,
-          days: {
-            ...m.days,
-            [day]: {
-              ...currentCell,
-              style: nextStyle
+    setKaldik(prev => {
+      const updated: KaldikData = {
+        ...prev,
+        months: prev.months.map(m => {
+          if (m.id !== monthId) return m;
+          const currentCell = m.days[day] || { text: '', style: 'normal' };
+          const nextStyle: KaldikCellStyle =
+            activeBrushStyle !== 'keep' && activeBrushStyle !== 'auto_active'
+              ? activeBrushStyle
+              : order[(order.indexOf(currentCell.style || 'normal') + 1) % order.length];
+          return {
+            ...m,
+            days: {
+              ...m.days,
+              [day]: {
+                ...currentCell,
+                style: nextStyle
+              }
             }
-          }
-        };
-      })
-    }));
+          };
+        })
+      };
+      return recalculateKaldikEffective(updated, { renumber: activeBrushStyle === 'auto_active' });
+    });
   };
 
   const handleApplyBatchRange = () => {
     const start = Math.max(1, Math.min(31, batchStartDay));
     const end = Math.max(start, Math.min(31, batchEndDay));
-    let autoCounter = batchAutoNumberStart.trim() !== '' ? parseInt(batchAutoNumberStart, 10) : null;
+    const useAutoNumber = batchAutoNumberStart.trim() !== '';
+    let autoCounter = useAutoNumber ? parseInt(batchAutoNumberStart, 10) : null;
 
-    setKaldik(prev => ({
-      ...prev,
-      months: prev.months.map(m => {
-        if (m.id !== batchMonthId) return m;
-        const updatedDays = { ...m.days };
-        for (let d = start; d <= end; d++) {
-          let cellText = batchText;
-          if (autoCounter !== null && !isNaN(autoCounter)) {
-            cellText = String(autoCounter);
-            autoCounter++;
+    setKaldik(prev => {
+      const updated: KaldikData = {
+        ...prev,
+        months: prev.months.map(m => {
+          if (m.id !== batchMonthId) return m;
+          const updatedDays = { ...m.days };
+          for (let d = start; d <= end; d++) {
+            let cellText = batchText;
+            if (autoCounter !== null && !isNaN(autoCounter)) {
+              cellText = String(autoCounter);
+              autoCounter++;
+            }
+            updatedDays[d] = {
+              text: cellText,
+              style: batchStyle
+            };
           }
-          updatedDays[d] = {
-            text: cellText,
-            style: batchStyle
-          };
-        }
-        return { ...m, days: updatedDays };
-      })
-    }));
-    showSavedMessage(`Rentang tanggal ${start}–${end} berhasil diperbarui. Jangan lupa klik Simpan.`);
+          return { ...m, days: updatedDays };
+        })
+      };
+      return recalculateKaldikEffective(updated, { renumber: useAutoNumber });
+    });
+    showSavedMessage(`Rentang tanggal ${start}–${end} berhasil diperbarui & hari efektif dihitung otomatis.`);
   };
 
   const handleEffectiveWeekChange = (
@@ -270,20 +356,23 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
   };
 
   const handleExportKaldikExcel = () => {
+    const synced = recalculateKaldikEffective(kaldik);
+    const s1Totals = computeSemesterEffectiveTotals(synced.semester1Effective);
+    const s2Totals = computeSemesterEffectiveTotals(synced.semester2Effective);
     const wb = XLSX.utils.book_new();
     const headerRow =
       activeCategory === 'reguler'
         ? ['Bulan / Tgl.', ...Array.from({ length: 31 }, (_, i) => String(i + 1))]
         : ['NO', 'BULAN', ...Array.from({ length: 31 }, (_, i) => String(i + 1))];
     const rows: (string | number)[][] = [
-      [kaldik.title],
-      [kaldik.schoolName],
-      [kaldik.academicYear],
-      [kaldik.semesterLabel],
+      [synced.title],
+      [synced.schoolName],
+      [synced.academicYear],
+      [synced.semesterLabel],
       headerRow
     ];
 
-    kaldik.months.forEach((m, idx) => {
+    synced.months.forEach((m, idx) => {
       const r: (string | number)[] =
         activeCategory === 'reguler' ? [m.monthName] : [idx + 1, m.monthName];
       for (let d = 1; d <= 31; d++) {
@@ -297,7 +386,7 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
     if (activeCategory === 'reguler') {
       const buildHorizontalEffectiveRows = (
         title: string,
-        effList: typeof kaldik.semester1Effective
+        effList: typeof synced.semester1Effective
       ) => {
         rows.push([title]);
         const mHeader: (string | number)[] = [];
@@ -326,80 +415,73 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
 
       buildHorizontalEffectiveRows(
         "HARI EFEKTIF PEMBELAJARAN AL QUR'AN SEMESTER 1",
-        kaldik.semester1Effective
+        synced.semester1Effective
       );
       rows.push([]);
       buildHorizontalEffectiveRows(
         "HARI EFEKTIF PEMBELAJARAN AL QUR'AN SEMESTER 2",
-        kaldik.semester2Effective
+        synced.semester2Effective
       );
     } else {
-      rows.push(['PERHITUNGAN HARI & JAM EFEKTIF SEMESTER 1']);
-      rows.push([
-        'Bulan',
-        'Pekan 1 (Hari)', 'Pekan 2 (Hari)', 'Pekan 3 (Hari)', 'Pekan 4 (Hari)', 'Pekan 5 (Hari)',
-        'Jml Hari Efektif', 'Jml Pekan Efektif',
-        'Pekan 1 (Jam)', 'Pekan 2 (Jam)', 'Pekan 3 (Jam)', 'Pekan 4 (Jam)', 'Pekan 5 (Jam)',
-        'Jml Jam Efektif', 'Jml Pekan Efektif'
-      ]);
-      kaldik.semester1Effective.forEach(item => {
-        const validWeeks = item.weeks.filter((w): w is number => typeof w === 'number' && w > 0);
-        const sumDays = validWeeks.reduce((a, b) => a + b, 0);
-        const jamList = item.jamWeeks || [null, null, null, null, null];
-        const validJam = jamList.filter((w): w is number => typeof w === 'number' && w > 0);
-        const sumJam = validJam.reduce((a, b) => a + b, 0);
+      const appendTahfizhEffectiveSection = (
+        label: string,
+        effList: typeof synced.semester1Effective,
+        totals: ReturnType<typeof computeSemesterEffectiveTotals>
+      ) => {
+        rows.push([`PERHITUNGAN HARI & JAM EFEKTIF ${label.toUpperCase()}`]);
         rows.push([
-          item.monthName,
-          item.weeks[0] ?? '-',
-          item.weeks[1] ?? '-',
-          item.weeks[2] ?? '-',
-          item.weeks[3] ?? '-',
-          item.weeks[4] ?? '-',
-          sumDays,
-          validWeeks.length,
-          jamList[0] ?? '-',
-          jamList[1] ?? '-',
-          jamList[2] ?? '-',
-          jamList[3] ?? '-',
-          jamList[4] ?? '-',
-          sumJam,
-          validJam.length
+          'Bulan',
+          'Pekan 1 (Hari)', 'Pekan 2 (Hari)', 'Pekan 3 (Hari)', 'Pekan 4 (Hari)', 'Pekan 5 (Hari)',
+          'Jml Hari Efektif', 'Jml Pekan Efektif',
+          'Pekan 1 (Jam)', 'Pekan 2 (Jam)', 'Pekan 3 (Jam)', 'Pekan 4 (Jam)', 'Pekan 5 (Jam)',
+          'Jml Jam Efektif', 'Jml Pekan Efektif'
         ]);
-      });
+        effList.forEach(item => {
+          const validWeeks = item.weeks.filter((w): w is number => typeof w === 'number' && w > 0);
+          const sumDays = validWeeks.reduce((a, b) => a + b, 0);
+          const jamList = item.jamWeeks || [null, null, null, null, null];
+          const validJam = jamList.filter((w): w is number => typeof w === 'number' && w > 0);
+          const sumJam = validJam.reduce((a, b) => a + b, 0);
+          rows.push([
+            item.monthName,
+            item.weeks[0] ?? '-',
+            item.weeks[1] ?? '-',
+            item.weeks[2] ?? '-',
+            item.weeks[3] ?? '-',
+            item.weeks[4] ?? '-',
+            sumDays,
+            validWeeks.length,
+            jamList[0] ?? '-',
+            jamList[1] ?? '-',
+            jamList[2] ?? '-',
+            jamList[3] ?? '-',
+            jamList[4] ?? '-',
+            sumJam,
+            validJam.length
+          ]);
+        });
+        rows.push([
+          `Total ${label}`,
+          totals.weekTotals[0],
+          totals.weekTotals[1],
+          totals.weekTotals[2],
+          totals.weekTotals[3],
+          totals.weekTotals[4],
+          totals.totalDays,
+          totals.totalWeeks,
+          totals.jamWeekTotals[0],
+          totals.jamWeekTotals[1],
+          totals.jamWeekTotals[2],
+          totals.jamWeekTotals[3],
+          totals.jamWeekTotals[4],
+          totals.totalJam,
+          totals.totalJamWeeks
+        ]);
+      };
 
+      appendTahfizhEffectiveSection('Semester 1', synced.semester1Effective, s1Totals);
       rows.push([]);
-      rows.push(['PERHITUNGAN HARI & JAM EFEKTIF SEMESTER 2']);
-      rows.push([
-        'Bulan',
-        'Pekan 1 (Hari)', 'Pekan 2 (Hari)', 'Pekan 3 (Hari)', 'Pekan 4 (Hari)', 'Pekan 5 (Hari)',
-        'Jml Hari Efektif', 'Jml Pekan Efektif',
-        'Pekan 1 (Jam)', 'Pekan 2 (Jam)', 'Pekan 3 (Jam)', 'Pekan 4 (Jam)', 'Pekan 5 (Jam)',
-        'Jml Jam Efektif', 'Jml Pekan Efektif'
-      ]);
-      kaldik.semester2Effective.forEach(item => {
-        const validWeeks = item.weeks.filter((w): w is number => typeof w === 'number' && w > 0);
-        const sumDays = validWeeks.reduce((a, b) => a + b, 0);
-        const jamList = item.jamWeeks || [null, null, null, null, null];
-        const validJam = jamList.filter((w): w is number => typeof w === 'number' && w > 0);
-        const sumJam = validJam.reduce((a, b) => a + b, 0);
-        rows.push([
-          item.monthName,
-          item.weeks[0] ?? '-',
-          item.weeks[1] ?? '-',
-          item.weeks[2] ?? '-',
-          item.weeks[3] ?? '-',
-          item.weeks[4] ?? '-',
-          sumDays,
-          validWeeks.length,
-          jamList[0] ?? '-',
-          jamList[1] ?? '-',
-          jamList[2] ?? '-',
-          jamList[3] ?? '-',
-          jamList[4] ?? '-',
-          sumJam,
-          validJam.length
-        ]);
-      });
+      appendTahfizhEffectiveSection('Semester 2', synced.semester2Effective, s2Totals);
     }
 
     const ws = XLSX.utils.aoa_to_sheet(rows);
@@ -409,40 +491,16 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
     XLSX.writeFile(wb, fileName);
   };
 
-  // Totals for Semester 1 & Semester 2
-  const sem1Stats = useMemo(() => {
-    let totalDays = 0;
-    let totalWeeks = 0;
-    let totalJam = 0;
-    let totalJamWeeks = 0;
-    kaldik.semester1Effective.forEach(m => {
-      const valid = m.weeks.filter((w): w is number => typeof w === 'number' && w > 0);
-      totalDays += valid.reduce((a, b) => a + b, 0);
-      totalWeeks += valid.length;
+  // Totals for Semester 1 & Semester 2 (per pekan, per bulan, per semester)
+  const sem1Stats = useMemo(
+    () => computeSemesterEffectiveTotals(kaldik.semester1Effective),
+    [kaldik.semester1Effective]
+  );
 
-      const validJam = (m.jamWeeks || []).filter((w): w is number => typeof w === 'number' && w > 0);
-      totalJam += validJam.reduce((a, b) => a + b, 0);
-      totalJamWeeks += validJam.length;
-    });
-    return { totalDays, totalWeeks, totalJam, totalJamWeeks };
-  }, [kaldik.semester1Effective]);
-
-  const sem2Stats = useMemo(() => {
-    let totalDays = 0;
-    let totalWeeks = 0;
-    let totalJam = 0;
-    let totalJamWeeks = 0;
-    kaldik.semester2Effective.forEach(m => {
-      const valid = m.weeks.filter((w): w is number => typeof w === 'number' && w > 0);
-      totalDays += valid.reduce((a, b) => a + b, 0);
-      totalWeeks += valid.length;
-
-      const validJam = (m.jamWeeks || []).filter((w): w is number => typeof w === 'number' && w > 0);
-      totalJam += validJam.reduce((a, b) => a + b, 0);
-      totalJamWeeks += validJam.length;
-    });
-    return { totalDays, totalWeeks, totalJam, totalJamWeeks };
-  }, [kaldik.semester2Effective]);
+  const sem2Stats = useMemo(
+    () => computeSemesterEffectiveTotals(kaldik.semester2Effective),
+    [kaldik.semester2Effective]
+  );
 
   const yearlyStats = useMemo(() => ({
     totalDays: sem1Stats.totalDays + sem2Stats.totalDays,
@@ -637,7 +695,7 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setKaldik(storageService.getKaldikData(activeCategory, selectedYear));
+                      setKaldik(recalculateKaldikEffective(storageService.getKaldikData(activeCategory, selectedYear)));
                       setIsEditing(false);
                     }}
                     className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition cursor-pointer"
@@ -688,39 +746,67 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
       {/* Quick Batch Editor Toolbar when in Edit Mode */}
       {canEdit && isEditing && (
         <div className="no-print bg-amber-50/90 border border-amber-200 rounded-xl p-4 space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-amber-200/80 pb-2.5">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 border-b border-amber-200/80 pb-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <Sparkles className="w-4 h-4 text-amber-700" />
               <span className="text-xs font-bold text-amber-950">
                 Panel Input Cepat Kalender Pendidikan (Mode Guru &amp; Admin)
               </span>
+              <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-bold flex items-center gap-1">
+                <Hash className="w-3 h-3" />
+                <span>Berikutnya: Sem 1 #{nextSem1Num} • Sem 2 #{nextSem2Num}</span>
+              </span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span className="font-semibold text-slate-700 flex items-center gap-1 mr-1">
-                <Paintbrush className="w-3.5 h-3.5 text-amber-700" />
-                Kuas Warna Klik Sel:
-              </span>
-              {[
-                { id: 'keep', label: 'Tetap (Hanya Teks)' },
-                { id: 'normal', label: 'Putih Normal' },
-                { id: 'sunday_red', label: 'Merah Penuh (Minggu)' },
-                { id: 'holiday_text_red', label: 'Teks Merah (Libur)' },
-                { id: 'invalid_black', label: 'Hitam (Tgl Kosong)' }
-              ].map(b => (
-                <button
-                  key={b.id}
-                  type="button"
-                  onClick={() => setActiveBrushStyle(b.id as any)}
-                  className={`px-2 py-1 rounded font-semibold transition cursor-pointer ${
-                    activeBrushStyle === b.id
-                      ? 'bg-[#1E293B] text-white shadow-2xs'
-                      : 'bg-white text-slate-700 border border-amber-300 hover:bg-amber-100'
-                  }`}
-                >
-                  {b.label}
-                </button>
-              ))}
+              <button
+                type="button"
+                onClick={handleRenumberAllSemesters}
+                className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1 transition cursor-pointer shadow-2xs"
+                title="Urutkan ulang semua angka hari aktif di Semester 1 dan Semester 2 mulai dari 1"
+              >
+                <Hash className="w-3 h-3" />
+                <span>Urutkan Ulang 1..N</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleRecalculateEffectiveOnly}
+                className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center gap-1 transition cursor-pointer shadow-2xs"
+                title="Hitung ulang total hari efektif per pekan, per bulan, dan per semester"
+              >
+                <Calculator className="w-3 h-3" />
+                <span>Hitung Ulang Efektif</span>
+              </button>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="font-semibold text-slate-700 flex items-center gap-1 mr-1">
+              <Paintbrush className="w-3.5 h-3.5 text-amber-700" />
+              Mode Klik Sel:
+            </span>
+            {[
+              { id: 'auto_active', label: 'Auto Hari Aktif (1, 2, ...)' },
+              { id: 'keep', label: 'Ketik Teks / Kode' },
+              { id: 'normal', label: 'Putih Normal' },
+              { id: 'sunday_red', label: 'Merah Penuh (Minggu)' },
+              { id: 'holiday_text_red', label: 'Teks Merah (Libur)' },
+              { id: 'invalid_black', label: 'Hitam (Tgl Kosong)' }
+            ].map(b => (
+              <button
+                key={b.id}
+                type="button"
+                onClick={() => setActiveBrushStyle(b.id as any)}
+                className={`px-2.5 py-1 rounded font-semibold transition cursor-pointer ${
+                  activeBrushStyle === b.id
+                    ? b.id === 'auto_active'
+                      ? 'bg-emerald-700 text-white shadow-2xs ring-2 ring-emerald-300'
+                      : 'bg-[#1E293B] text-white shadow-2xs'
+                    : 'bg-white text-slate-700 border border-amber-300 hover:bg-amber-100'
+                }`}
+              >
+                {b.label}
+              </button>
+            ))}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end text-xs">
@@ -821,7 +907,7 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
             </div>
           </div>
           <p className="text-[11px] text-amber-900">
-            Tips: Anda juga dapat langsung mengetik kode/angka di setiap kotak tanggal pada tabel di bawah, atau klik dua kali pada kotak tanggal untuk mengganti warna sel (Putih / Merah Minggu / Teks Merah / Hitam).
+            Tips: Pada mode <strong>Auto Hari Aktif (1, 2, ...)</strong>, cukup klik kotak tanggal untuk menambah atau menghapus hari aktif — nomor otomatis berurutan mulai dari angka 1 setiap semester dan total hari efektif di bawah (per pekan, per bulan, per semester) langsung terhitung otomatis. Untuk menulis kode kegiatan (LS/ASTS/ASAS/LU), pilih mode <strong>Ketik Teks / Kode</strong>.
           </p>
         </div>
       )}
@@ -1008,6 +1094,11 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
                   {Array.from({ length: 31 }, (_, i) => i + 1).map(day => {
                     const cell = month.days[day] || { text: '', style: 'normal' };
                     const style = cell.style || 'normal';
+                    const activeDay = isEffectiveDayCell(cell);
+                    const nextNum = mIdx < 6 ? nextSem1Num : nextSem2Num;
+                    const isAutoMode = isEditing && activeBrushStyle === 'auto_active';
+                    const canAutoToggle =
+                      isAutoMode && style !== 'invalid_black' && style !== 'sunday_red';
 
                     const cellBgClass =
                       style === 'invalid_black'
@@ -1016,6 +1107,8 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
                         ? 'bg-red-600 text-white font-bold'
                         : style === 'holiday_text_red'
                         ? 'bg-white text-red-600 font-bold'
+                        : activeDay && isAutoMode
+                        ? 'bg-emerald-50 text-emerald-950 font-bold hover:bg-rose-50'
                         : 'bg-white text-slate-900 font-semibold';
 
                     return (
@@ -1023,13 +1116,40 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
                         key={day}
                         onDoubleClick={() => handleCellStyleCycle(month.id, day)}
                         title={
-                          isEditing
+                          isAutoMode
+                            ? canAutoToggle
+                              ? activeDay
+                                ? `Tgl ${day} ${month.monthName} (Hari Aktif #${cell.text}): Klik untuk hapus & urutkan ulang`
+                                : `Tgl ${day} ${month.monthName}: Klik untuk jadikan Hari Aktif (#${nextNum})`
+                              : `Tgl ${day} ${month.monthName}: Klik 2x untuk ganti warna`
+                            : isEditing
                             ? `Tgl ${day} ${month.monthName}: Ketik untuk isi, klik 2x untuk ganti warna`
                             : `${day} ${month.monthName}: ${cell.text || '-'}`
                         }
                         className={`border border-slate-800 text-center p-0 align-middle transition-colors ${cellBgClass}`}
                       >
-                        {isEditing ? (
+                        {isAutoMode ? (
+                          <button
+                            type="button"
+                            onClick={() => handleAutoToggleActiveDay(month.id, mIdx, day)}
+                            disabled={!canAutoToggle}
+                            className={`w-full h-6 text-center text-[10px] leading-tight tracking-tighter focus:outline-none focus:ring-1 focus:ring-emerald-500 ${
+                              canAutoToggle
+                                ? 'cursor-pointer hover:bg-emerald-100/70'
+                                : 'cursor-not-allowed'
+                            } ${
+                              style === 'sunday_red' || style === 'invalid_black'
+                                ? 'text-white font-bold'
+                                : style === 'holiday_text_red'
+                                ? 'text-red-600 font-bold'
+                                : activeDay
+                                ? 'text-emerald-950 font-bold'
+                                : 'text-slate-400 font-semibold'
+                            }`}
+                          >
+                            {style === 'invalid_black' ? '' : cell.text}
+                          </button>
+                        ) : isEditing ? (
                           <input
                             type="text"
                             value={style === 'invalid_black' ? '' : cell.text}
@@ -1212,8 +1332,23 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
               <div className="space-y-3 pt-3 pl-8 pr-2">
                 {/* SEMESTER 1 */}
                 <div>
-                  <div className="text-[11px] font-extrabold text-slate-900 mb-1 uppercase">
-                    HARI EFEKTIF PEMBELAJARAN AL QUR&apos;AN SEMESTER 1
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                    <div className="text-[11px] font-extrabold text-slate-900 uppercase flex items-center gap-2">
+                      <span>HARI EFEKTIF PEMBELAJARAN AL QUR&apos;AN SEMESTER 1</span>
+                      <span className="no-print text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 normal-case">
+                        Otomatis dari Kaldik
+                      </span>
+                    </div>
+                    <div className="text-[10px] font-semibold text-slate-700 flex flex-wrap items-center gap-1.5">
+                      {[1, 2, 3, 4, 5].map((p, idx) => (
+                        <span key={`r1-p-${p}`} className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-300">
+                          Pekan {p}: <strong className="text-slate-900">{sem1Stats.weekTotals[idx]}</strong>
+                        </span>
+                      ))}
+                      <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-300 text-blue-900 font-bold">
+                        Total: {sem1Stats.totalDays}
+                      </span>
+                    </div>
                   </div>
                   <table className="w-full border-collapse border-2 border-slate-800 text-[11px] text-slate-900">
                     <thead>
@@ -1239,27 +1374,24 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
                     </thead>
                     <tbody>
                       <tr className="h-6">
-                        {kaldik.semester1Effective.map((m, mIdx) =>
+                        {kaldik.semester1Effective.map(m =>
                           [0, 1, 2, 3, 4].map(wIdx => (
-                            <td key={`${m.monthName}-v-${wIdx}`} className="border border-slate-800 text-center p-0 font-semibold">
-                              {isEditing ? (
-                                <input
-                                  type="text"
-                                  value={m.weeks[wIdx] ?? ''}
-                                  onChange={e => handleEffectiveWeekChange(1, mIdx, wIdx, e.target.value, false)}
-                                  className="w-full h-6 text-center bg-amber-50/50 text-[11px] focus:outline-none"
-                                />
-                              ) : (
-                                m.weeks[wIdx] ?? ''
-                              )}
+                            <td
+                              key={`${m.monthName}-v-${wIdx}`}
+                              title="Otomatis dihitung dari hari aktif di tabel Kaldik"
+                              className={`border border-slate-800 text-center p-0 font-semibold ${
+                                m.weeks[wIdx] ? 'bg-emerald-50/40 text-slate-900' : 'bg-white text-slate-400'
+                              }`}
+                            >
+                              {m.weeks[wIdx] ?? ''}
                             </td>
                           ))
                         )}
-                        <td rowSpan={2} className="border border-slate-800 text-center font-extrabold text-xs bg-white">
+                        <td rowSpan={2} className="border border-slate-800 text-center font-extrabold text-xs bg-slate-100">
                           {sem1Stats.totalDays}
                         </td>
                       </tr>
-                      <tr className="h-6 font-bold bg-white">
+                      <tr className="h-6 font-bold bg-slate-50">
                         {kaldik.semester1Effective.map(m => {
                           const sum = m.weeks
                             .filter((w): w is number => typeof w === 'number' && w > 0)
@@ -1277,8 +1409,23 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
 
                 {/* SEMESTER 2 */}
                 <div>
-                  <div className="text-[11px] font-extrabold text-slate-900 mb-1 uppercase">
-                    HARI EFEKTIF PEMBELAJARAN AL QUR&apos;AN SEMESTER 2
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                    <div className="text-[11px] font-extrabold text-slate-900 uppercase flex items-center gap-2">
+                      <span>HARI EFEKTIF PEMBELAJARAN AL QUR&apos;AN SEMESTER 2</span>
+                      <span className="no-print text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 normal-case">
+                        Otomatis dari Kaldik
+                      </span>
+                    </div>
+                    <div className="text-[10px] font-semibold text-slate-700 flex flex-wrap items-center gap-1.5">
+                      {[1, 2, 3, 4, 5].map((p, idx) => (
+                        <span key={`r2-p-${p}`} className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-300">
+                          Pekan {p}: <strong className="text-slate-900">{sem2Stats.weekTotals[idx]}</strong>
+                        </span>
+                      ))}
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-300 text-emerald-900 font-bold">
+                        Total: {sem2Stats.totalDays}
+                      </span>
+                    </div>
                   </div>
                   <table className="w-full border-collapse border-2 border-slate-800 text-[11px] text-slate-900">
                     <thead>
@@ -1304,27 +1451,24 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
                     </thead>
                     <tbody>
                       <tr className="h-6">
-                        {kaldik.semester2Effective.map((m, mIdx) =>
+                        {kaldik.semester2Effective.map(m =>
                           [0, 1, 2, 3, 4].map(wIdx => (
-                            <td key={`${m.monthName}-v2-${wIdx}`} className="border border-slate-800 text-center p-0 font-semibold">
-                              {isEditing ? (
-                                <input
-                                  type="text"
-                                  value={m.weeks[wIdx] ?? ''}
-                                  onChange={e => handleEffectiveWeekChange(2, mIdx, wIdx, e.target.value, false)}
-                                  className="w-full h-6 text-center bg-amber-50/50 text-[11px] focus:outline-none"
-                                />
-                              ) : (
-                                m.weeks[wIdx] ?? ''
-                              )}
+                            <td
+                              key={`${m.monthName}-v2-${wIdx}`}
+                              title="Otomatis dihitung dari hari aktif di tabel Kaldik"
+                              className={`border border-slate-800 text-center p-0 font-semibold ${
+                                m.weeks[wIdx] ? 'bg-emerald-50/40 text-slate-900' : 'bg-white text-slate-400'
+                              }`}
+                            >
+                              {m.weeks[wIdx] ?? ''}
                             </td>
                           ))
                         )}
-                        <td rowSpan={2} className="border border-slate-800 text-center font-extrabold text-xs bg-white">
+                        <td rowSpan={2} className="border border-slate-800 text-center font-extrabold text-xs bg-slate-100">
                           {sem2Stats.totalDays}
                         </td>
                       </tr>
-                      <tr className="h-6 font-bold bg-white">
+                      <tr className="h-6 font-bold bg-slate-50">
                         {kaldik.semester2Effective.map(m => {
                           const sum = m.weeks
                             .filter((w): w is number => typeof w === 'number' && w > 0)
@@ -1487,10 +1631,13 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
                 <div className="col-span-7 space-y-3">
                   {/* Semester 1: Perhitungan Hari & Jam Efektif */}
                   <div>
-                    <div className="text-[11px] font-bold text-slate-900 mb-1 flex items-center justify-between">
-                      <span className="flex items-center gap-1.5">
+                    <div className="text-[11px] font-bold text-slate-900 mb-1 flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 flex-wrap">
                         <span className="w-2 h-2 rounded-full bg-blue-600 inline-block" />
                         <span>Perhitungan Hari &amp; Jam Efektif — Semester 1 (Gasal)</span>
+                        <span className="no-print text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300">
+                          Otomatis dari Kaldik
+                        </span>
                       </span>
                       <span className="text-[10px] text-slate-500 font-semibold">{kaldik.academicYear}</span>
                     </div>
@@ -1557,19 +1704,14 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
                                 {row.monthName}
                               </td>
                               {[0, 1, 2, 3, 4].map(wIdx => (
-                                <td key={`sd-${wIdx}`} className="border border-slate-800 text-center p-0">
-                                  {isEditing ? (
-                                    <input
-                                      type="text"
-                                      value={row.weeks[wIdx] ?? ''}
-                                      onChange={e =>
-                                        handleEffectiveWeekChange(1, rIdx, wIdx, e.target.value, false)
-                                      }
-                                      className="w-full text-center bg-amber-50/40 text-[10px]"
-                                    />
-                                  ) : (
-                                    row.weeks[wIdx] ?? '-'
-                                  )}
+                                <td
+                                  key={`sd-${wIdx}`}
+                                  title="Otomatis dihitung dari hari aktif di tabel Kaldik"
+                                  className={`border border-slate-800 text-center p-0 font-semibold ${
+                                    row.weeks[wIdx] ? 'bg-emerald-50/40 text-slate-900' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {row.weeks[wIdx] ?? '-'}
                                 </td>
                               ))}
                               <td className="border border-slate-800 text-center font-bold bg-slate-50">
@@ -1605,16 +1747,31 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
                           );
                         })}
                         <tr className="bg-[#BDD7EE] font-extrabold text-slate-900 h-5">
-                          <td colSpan={6} className="border border-slate-800 text-center">
-                            Total Semester 1
+                          <td className="border border-slate-800 px-1.5 text-left whitespace-nowrap">
+                            Total Sem 1
                           </td>
-                          <td className="border border-slate-800 text-center">{sem1Stats.totalDays} Hari</td>
-                          <td className="border border-slate-800 text-center">{sem1Stats.totalWeeks} Pekan</td>
-                          <td colSpan={5} className="border border-slate-800 text-center">
-                            Total
-                          </td>
-                          <td className="border border-slate-800 text-center">{sem1Stats.totalJam} Jam</td>
-                          <td className="border border-slate-800 text-center">{sem1Stats.totalJamWeeks} Pekan</td>
+                          {[0, 1, 2, 3, 4].map(wIdx => (
+                            <td
+                              key={`s1-wt-${wIdx}`}
+                              title={`Total Hari Efektif Pekan ${wIdx + 1} (Semester 1)`}
+                              className="border border-slate-800 text-center"
+                            >
+                              {sem1Stats.weekTotals[wIdx]}
+                            </td>
+                          ))}
+                          <td className="border border-slate-800 text-center whitespace-nowrap">{sem1Stats.totalDays} Hari</td>
+                          <td className="border border-slate-800 text-center whitespace-nowrap">{sem1Stats.totalWeeks} Pekan</td>
+                          {[0, 1, 2, 3, 4].map(wIdx => (
+                            <td
+                              key={`s1-jt-${wIdx}`}
+                              title={`Total Jam Efektif Pekan ${wIdx + 1} (Semester 1)`}
+                              className="border border-slate-800 text-center"
+                            >
+                              {sem1Stats.jamWeekTotals[wIdx]}
+                            </td>
+                          ))}
+                          <td className="border border-slate-800 text-center whitespace-nowrap">{sem1Stats.totalJam} Jam</td>
+                          <td className="border border-slate-800 text-center whitespace-nowrap">{sem1Stats.totalJamWeeks} Pekan</td>
                         </tr>
                       </tbody>
                     </table>
@@ -1622,10 +1779,13 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
 
                   {/* Semester 2: Perhitungan Hari & Jam Efektif */}
                   <div>
-                    <div className="text-[11px] font-bold text-slate-900 mb-1 flex items-center justify-between">
-                      <span className="flex items-center gap-1.5">
+                    <div className="text-[11px] font-bold text-slate-900 mb-1 flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 flex-wrap">
                         <span className="w-2 h-2 rounded-full bg-emerald-600 inline-block" />
                         <span>Perhitungan Hari &amp; Jam Efektif — Semester 2 (Genap)</span>
+                        <span className="no-print text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300">
+                          Otomatis dari Kaldik
+                        </span>
                       </span>
                       <span className="text-[10px] text-slate-500 font-semibold">{kaldik.academicYear}</span>
                     </div>
@@ -1692,19 +1852,14 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
                                 {row.monthName}
                               </td>
                               {[0, 1, 2, 3, 4].map(wIdx => (
-                                <td key={`sd2-${wIdx}`} className="border border-slate-800 text-center p-0">
-                                  {isEditing ? (
-                                    <input
-                                      type="text"
-                                      value={row.weeks[wIdx] ?? ''}
-                                      onChange={e =>
-                                        handleEffectiveWeekChange(2, rIdx, wIdx, e.target.value, false)
-                                      }
-                                      className="w-full text-center bg-amber-50/40 text-[10px]"
-                                    />
-                                  ) : (
-                                    row.weeks[wIdx] ?? '-'
-                                  )}
+                                <td
+                                  key={`sd2-${wIdx}`}
+                                  title="Otomatis dihitung dari hari aktif di tabel Kaldik"
+                                  className={`border border-slate-800 text-center p-0 font-semibold ${
+                                    row.weeks[wIdx] ? 'bg-emerald-50/40 text-slate-900' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {row.weeks[wIdx] ?? '-'}
                                 </td>
                               ))}
                               <td className="border border-slate-800 text-center font-bold bg-slate-50">
@@ -1740,16 +1895,31 @@ export const KaldikSection: React.FC<KaldikSectionProps> = ({
                           );
                         })}
                         <tr className="bg-[#BDD7EE] font-extrabold text-slate-900 h-5">
-                          <td colSpan={6} className="border border-slate-800 text-center">
-                            Total Semester 2
+                          <td className="border border-slate-800 px-1.5 text-left whitespace-nowrap">
+                            Total Sem 2
                           </td>
-                          <td className="border border-slate-800 text-center">{sem2Stats.totalDays} Hari</td>
-                          <td className="border border-slate-800 text-center">{sem2Stats.totalWeeks} Pekan</td>
-                          <td colSpan={5} className="border border-slate-800 text-center">
-                            Total
-                          </td>
-                          <td className="border border-slate-800 text-center">{sem2Stats.totalJam} Jam</td>
-                          <td className="border border-slate-800 text-center">{sem2Stats.totalJamWeeks} Pekan</td>
+                          {[0, 1, 2, 3, 4].map(wIdx => (
+                            <td
+                              key={`s2-wt-${wIdx}`}
+                              title={`Total Hari Efektif Pekan ${wIdx + 1} (Semester 2)`}
+                              className="border border-slate-800 text-center"
+                            >
+                              {sem2Stats.weekTotals[wIdx]}
+                            </td>
+                          ))}
+                          <td className="border border-slate-800 text-center whitespace-nowrap">{sem2Stats.totalDays} Hari</td>
+                          <td className="border border-slate-800 text-center whitespace-nowrap">{sem2Stats.totalWeeks} Pekan</td>
+                          {[0, 1, 2, 3, 4].map(wIdx => (
+                            <td
+                              key={`s2-jt-${wIdx}`}
+                              title={`Total Jam Efektif Pekan ${wIdx + 1} (Semester 2)`}
+                              className="border border-slate-800 text-center"
+                            >
+                              {sem2Stats.jamWeekTotals[wIdx]}
+                            </td>
+                          ))}
+                          <td className="border border-slate-800 text-center whitespace-nowrap">{sem2Stats.totalJam} Jam</td>
+                          <td className="border border-slate-800 text-center whitespace-nowrap">{sem2Stats.totalJamWeeks} Pekan</td>
                         </tr>
                       </tbody>
                     </table>

@@ -17,6 +17,7 @@ import {
 import * as XLSX from 'xlsx';
 import { KaldikData, KaldikCategory, ProsemSheet, normalizeAcademicYear } from '../data/kaldikProsemData';
 import { getNormalizedProsemReviewStatus, formatProsemReviewTimestamp } from '../utils/prosemAccess';
+import { recalculateKaldikEffective, computeSemesterEffectiveTotals } from '../utils/kaldikCalc';
 import { storageService } from '../services/storageService';
 
 interface DocumentQuickViewModalProps {
@@ -55,7 +56,7 @@ export const DocumentQuickViewModal: React.FC<DocumentQuickViewModalProps> = ({
   );
 
   const activeKaldik = useMemo(() => {
-    return storageService.getKaldikData(kaldikCategory, selectedAcademicYear);
+    return recalculateKaldikEffective(storageService.getKaldikData(kaldikCategory, selectedAcademicYear));
   }, [kaldikCategory, selectedAcademicYear, kaldikData]);
 
   if (!isOpen) return null;
@@ -288,39 +289,15 @@ export const DocumentQuickViewModal: React.FC<DocumentQuickViewModalProps> = ({
   const rightLegends = activeKaldik.legends.filter(l => l.column === 'right');
   const maxLegendRows = Math.max(leftLegends.length, rightLegends.length);
 
-  const sem1Stats = useMemo(() => {
-    let totalDays = 0;
-    let totalWeeks = 0;
-    let totalJam = 0;
-    let totalJamWeeks = 0;
-    activeKaldik.semester1Effective.forEach(m => {
-      const valid = m.weeks.filter((w): w is number => typeof w === 'number' && w > 0);
-      totalDays += valid.reduce((a, b) => a + b, 0);
-      totalWeeks += valid.length;
+  const sem1Stats = useMemo(
+    () => computeSemesterEffectiveTotals(activeKaldik.semester1Effective),
+    [activeKaldik.semester1Effective]
+  );
 
-      const validJam = (m.jamWeeks || []).filter((w): w is number => typeof w === 'number' && w > 0);
-      totalJam += validJam.reduce((a, b) => a + b, 0);
-      totalJamWeeks += validJam.length;
-    });
-    return { totalDays, totalWeeks, totalJam, totalJamWeeks };
-  }, [activeKaldik.semester1Effective]);
-
-  const sem2Stats = useMemo(() => {
-    let totalDays = 0;
-    let totalWeeks = 0;
-    let totalJam = 0;
-    let totalJamWeeks = 0;
-    activeKaldik.semester2Effective.forEach(m => {
-      const valid = m.weeks.filter((w): w is number => typeof w === 'number' && w > 0);
-      totalDays += valid.reduce((a, b) => a + b, 0);
-      totalWeeks += valid.length;
-
-      const validJam = (m.jamWeeks || []).filter((w): w is number => typeof w === 'number' && w > 0);
-      totalJam += validJam.reduce((a, b) => a + b, 0);
-      totalJamWeeks += validJam.length;
-    });
-    return { totalDays, totalWeeks, totalJam, totalJamWeeks };
-  }, [activeKaldik.semester2Effective]);
+  const sem2Stats = useMemo(
+    () => computeSemesterEffectiveTotals(activeKaldik.semester2Effective),
+    [activeKaldik.semester2Effective]
+  );
 
   const yearlyStats = useMemo(() => ({
     totalDays: sem1Stats.totalDays + sem2Stats.totalDays,
@@ -951,12 +928,21 @@ export const DocumentQuickViewModal: React.FC<DocumentQuickViewModalProps> = ({
                               );
                             })}
                             <tr className="bg-[#BDD7EE] font-extrabold text-slate-900 h-4">
-                              <td colSpan={6} className="border border-slate-800 text-center">Total Semester 1</td>
-                              <td className="border border-slate-800 text-center">{sem1Stats.totalDays} Hari</td>
-                              <td className="border border-slate-800 text-center">{sem1Stats.totalWeeks} Pekan</td>
-                              <td colSpan={5} className="border border-slate-800 text-center">Total</td>
-                              <td className="border border-slate-800 text-center">{sem1Stats.totalJam} Jam</td>
-                              <td className="border border-slate-800 text-center">{sem1Stats.totalJamWeeks} Pekan</td>
+                              <td className="border border-slate-800 px-1 text-left whitespace-nowrap">Total Sem 1</td>
+                              {[0, 1, 2, 3, 4].map(wIdx => (
+                                <td key={`qv-s1-wt-${wIdx}`} className="border border-slate-800 text-center">
+                                  {sem1Stats.weekTotals[wIdx]}
+                                </td>
+                              ))}
+                              <td className="border border-slate-800 text-center whitespace-nowrap">{sem1Stats.totalDays} Hari</td>
+                              <td className="border border-slate-800 text-center whitespace-nowrap">{sem1Stats.totalWeeks} Pekan</td>
+                              {[0, 1, 2, 3, 4].map(wIdx => (
+                                <td key={`qv-s1-jt-${wIdx}`} className="border border-slate-800 text-center">
+                                  {sem1Stats.jamWeekTotals[wIdx]}
+                                </td>
+                              ))}
+                              <td className="border border-slate-800 text-center whitespace-nowrap">{sem1Stats.totalJam} Jam</td>
+                              <td className="border border-slate-800 text-center whitespace-nowrap">{sem1Stats.totalJamWeeks} Pekan</td>
                             </tr>
                           </tbody>
                         </table>
@@ -1049,12 +1035,21 @@ export const DocumentQuickViewModal: React.FC<DocumentQuickViewModalProps> = ({
                               );
                             })}
                             <tr className="bg-[#BDD7EE] font-extrabold text-slate-900 h-4">
-                              <td colSpan={6} className="border border-slate-800 text-center">Total Semester 2</td>
-                              <td className="border border-slate-800 text-center">{sem2Stats.totalDays} Hari</td>
-                              <td className="border border-slate-800 text-center">{sem2Stats.totalWeeks} Pekan</td>
-                              <td colSpan={5} className="border border-slate-800 text-center">Total</td>
-                              <td className="border border-slate-800 text-center">{sem2Stats.totalJam} Jam</td>
-                              <td className="border border-slate-800 text-center">{sem2Stats.totalJamWeeks} Pekan</td>
+                              <td className="border border-slate-800 px-1 text-left whitespace-nowrap">Total Sem 2</td>
+                              {[0, 1, 2, 3, 4].map(wIdx => (
+                                <td key={`qv-s2-wt-${wIdx}`} className="border border-slate-800 text-center">
+                                  {sem2Stats.weekTotals[wIdx]}
+                                </td>
+                              ))}
+                              <td className="border border-slate-800 text-center whitespace-nowrap">{sem2Stats.totalDays} Hari</td>
+                              <td className="border border-slate-800 text-center whitespace-nowrap">{sem2Stats.totalWeeks} Pekan</td>
+                              {[0, 1, 2, 3, 4].map(wIdx => (
+                                <td key={`qv-s2-jt-${wIdx}`} className="border border-slate-800 text-center">
+                                  {sem2Stats.jamWeekTotals[wIdx]}
+                                </td>
+                              ))}
+                              <td className="border border-slate-800 text-center whitespace-nowrap">{sem2Stats.totalJam} Jam</td>
+                              <td className="border border-slate-800 text-center whitespace-nowrap">{sem2Stats.totalJamWeeks} Pekan</td>
                             </tr>
                           </tbody>
                         </table>
